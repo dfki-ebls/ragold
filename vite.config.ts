@@ -1,6 +1,7 @@
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { configDefaults, defineConfig } from "vitest/config";
+import { licenses } from "./vite.licenses.ts";
 
 export default defineConfig({
   resolve: {
@@ -8,12 +9,20 @@ export default defineConfig({
       "@": new URL("./src", import.meta.url).pathname,
     },
   },
-  plugins: [tailwindcss(), react({ compiler: { logDiagnostics: true } })],
-  build: {
-    target: "esnext",
-    // Served next to `index.html`, the notices that the bundled packages require.
-    license: { fileName: "licenses.txt" },
-  },
+  plugins: [
+    tailwindcss(),
+    react({ compiler: { logDiagnostics: true } }),
+    licenses({
+      fileName: "licenses.md",
+      packages: [
+        "@fontsource-variable/inter",
+        "@tailwindcss/typography",
+        "tailwindcss",
+        "tw-animate-css",
+      ],
+    }),
+  ],
+  build: { target: "esnext" },
   test: {
     environment: "jsdom",
     exclude: [...configDefaults.exclude, ".direnv/**"],

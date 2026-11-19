@@ -19,7 +19,7 @@ let
     "usr/share/licenses" = "${spdx-license-list-data.text}/text";
     "${doc}/NOTICE" = writeText "NOTICE" ''
       RAGold is licensed under the ${license.fullName} in LICENSE.
-      License texts of third-party components are in /usr/share/licenses and the web app at /licenses.txt.
+      License texts of third-party components are in /usr/share/licenses and the web app at /licenses.md.
 
       Corresponding source per GPL-3.0 section 6(d) and LGPL-3.0 section 4 is the repository at commit ${rev}, whose lockfiles pin every component:
         ${homepage}/tree/${rev}
