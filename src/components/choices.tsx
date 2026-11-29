@@ -1,10 +1,17 @@
+import { Plus } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { SelectionOption } from "@/components/SelectionPopover";
+import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type { TranslationKeys } from "@/i18n/locales/en";
-import { PASSAGE_GRADES, type PassageGrade } from "@/lib/types";
+import { PASSAGE_GRADES, type PassageGrade } from "@/lib/schema";
 import { cn } from "cn";
+
+interface ChoiceOption<T extends string> {
+  value: T;
+  label: string;
+  description: string;
+}
 
 type ChoiceGroups = Pick<
   TranslationKeys,
@@ -15,7 +22,7 @@ type ChoiceGroups = Pick<
 export function useChoiceOptions<
   P extends keyof ChoiceGroups,
   T extends keyof ChoiceGroups[P] & string,
->(values: readonly T[], prefix: P): SelectionOption<T>[] {
+>(values: readonly T[], prefix: P): ChoiceOption<T>[] {
   const { t } = useTranslation();
   const group: keyof ChoiceGroups = prefix;
   const texts: Record<string, { label: string; description: string }> = t(group, {
@@ -25,12 +32,12 @@ export function useChoiceOptions<
   return values.map((value) => ({ value, ...texts[value] }));
 }
 
-function optionOf<T extends string>(options: readonly SelectionOption<T>[], value: unknown) {
+function optionOf<T extends string>(options: readonly ChoiceOption<T>[], value: unknown) {
   return options.find((option) => option.value === value);
 }
 
 interface ChoiceProps<T extends string> {
-  options: readonly SelectionOption<T>[];
+  options: readonly ChoiceOption<T>[];
   /** Nothing is selected until the user picks an option. */
   value: T | null;
   onChange: (value: T) => void;
@@ -110,4 +117,30 @@ export function GradePicker({
   const options = useChoiceOptions(PASSAGE_GRADES, "passageGrades");
 
   return <ChoiceToggle options={options} value={value} onChange={onChange} />;
+}
+
+/** One button per option that adds the current selection with that option, disabled without one. */
+export function AddButtons<T extends string>({
+  options,
+  disabled,
+  onAdd,
+}: {
+  options: readonly ChoiceOption<T>[];
+  disabled: boolean;
+  onAdd: (value: T) => void;
+}) {
+  return options.map((option) => (
+    <Button
+      key={option.value}
+      type="button"
+      variant="outline"
+      size="sm"
+      title={option.description}
+      disabled={disabled}
+      onClick={() => onAdd(option.value)}
+    >
+      <Plus />
+      {option.label}
+    </Button>
+  ));
 }

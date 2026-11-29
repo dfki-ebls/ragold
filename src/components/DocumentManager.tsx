@@ -1,9 +1,13 @@
-import { FileText, PenLine, StickyNote, Upload } from "lucide-react";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { FileText, Link, PenLine, StickyNote, Upload } from "lucide-react";
+import { useRef, useState, useTransition } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/EmptyState";
+import { FieldError } from "@/components/FieldError";
+import { Library } from "@/components/Library";
 import { ListItem } from "@/components/ListItem";
+import { OriginBadge } from "@/components/OriginBadge";
+import { DocumentIcon } from "@/components/PassageCard";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -16,20 +20,34 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Input } from "@/components/ui/input";
-import { getFile, MAX_FILE_SIZE } from "@/lib/fileStorage";
-import { useDirtyForms, useStore } from "@/lib/store";
-import type { Annotation } from "@/lib/types";
-import { downloadBlob, errorMessage, formatTimestamp } from "@/lib/utils";
+import { fieldError, fieldErrors, type FieldIssue } from "@/lib/errors";
+import {
+  type Annotation,
+  type Document,
+  documentContentSchema,
+  MAX_FILE_SIZE_MB,
+} from "@/lib/schema";
+import {
+  addFiles,
+  deleteDocument,
+  getFile,
+  saveDocument,
+  useAnnotations,
+  useDocuments,
+} from "@/lib/store";
+import { downloadBlob, formatTimestamp, optionalText } from "@/lib/utils";
+import {
+  type DocumentDraft,
+  editRecord,
+  reportError,
+  scrollToTabs,
+  useEditor,
+  useView,
+} from "@/lib/view";
 import { cn } from "cn";
-
-interface DocumentManagerProps {
-  scrollToTabs?: () => void;
-}
-
-const MAX_FILE_SIZE_MB = MAX_FILE_SIZE / (1024 * 1024);
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -49,7 +67,7 @@ function documentUsage(annotations: Record<string, Annotation>): Map<string, Usa
   const usage = new Map<string, Usage>();
 
   for (const { passages } of Object.values(annotations)) {
-    const ids = passages.flatMap((p) => p.documentId ?? []);
+    const ids = passages.map((p) => p.documentId);
 
     for (const id of new Set(ids)) {
       usage.set(id, {
@@ -62,39 +80,104 @@ function documentUsage(annotations: Record<string, Annotation>): Map<string, Usa
   return usage;
 }
 
-function DropZone({
-  inputRef,
-  multiple,
+function documentDraft(document: Document | undefined): DocumentDraft {
+  return { name: document?.name ?? "", url: document?.url ?? "", notes: document?.notes ?? "" };
+}
+
+/** Fields of a document with name, link, and notes, as edited and as added without file. */
+function DocumentFieldsEditor({
+  id,
+  fields,
+  errors,
   onChange,
-  hint,
-  isDragging,
-  setIsDragging,
-  onDrop,
-  disabled,
 }: {
-  inputRef: React.RefObject<HTMLInputElement | null>;
-  multiple?: boolean;
-  onChange: React.ChangeEventHandler<HTMLInputElement>;
-  hint: string;
-  isDragging: boolean;
-  setIsDragging: (v: boolean) => void;
-  onDrop: React.DragEventHandler;
-  disabled: boolean;
+  id: string;
+  fields: DocumentDraft;
+  errors: readonly FieldIssue[];
+  onChange: (changes: Partial<DocumentDraft>) => void;
 }) {
   const { t } = useTranslation();
+
+  return (
+    <>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-name`} className="flex items-center gap-2">
+            <PenLine className="w-4 h-4" />
+            {t("documentManager.name")} *
+          </Label>
+          <Input
+            id={`${id}-name`}
+            value={fields.name}
+            onChange={(e) => onChange({ name: e.target.value })}
+            aria-invalid={!!fieldError(errors, "name")}
+          />
+          <FieldError message={fieldError(errors, "name")} />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-url`} className="flex items-center gap-2">
+            <Link className="w-4 h-4" />
+            {t("documentManager.url")}
+          </Label>
+          <Input
+            id={`${id}-url`}
+            type="url"
+            value={fields.url}
+            onChange={(e) => onChange({ url: e.target.value })}
+            placeholder="https://"
+            aria-invalid={!!fieldError(errors, "url")}
+          />
+          <FieldError message={fieldError(errors, "url")} />
+        </div>
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-notes`} className="flex items-center gap-2">
+          <StickyNote className="w-4 h-4" />
+          {t("documentManager.notes")}
+        </Label>
+        <Textarea
+          id={`${id}-notes`}
+          value={fields.notes}
+          onChange={(e) => onChange({ notes: e.target.value })}
+          placeholder={t("documentManager.notesPlaceholder")}
+          rows={3}
+        />
+      </div>
+    </>
+  );
+}
+
+function DropZone({
+  multiple,
+  hint,
+  disabled,
+  onFiles,
+}: {
+  multiple?: boolean;
+  hint: string;
+  disabled: boolean;
+  onFiles: (files: File[]) => void;
+}) {
+  const { t } = useTranslation();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   return (
     <>
       <button
         type="button"
         disabled={disabled}
-        onClick={() => !disabled && inputRef.current?.click()}
+        onClick={() => inputRef.current?.click()}
         onDragOver={(e) => {
           e.preventDefault();
           if (!disabled) setIsDragging(true);
         }}
         onDragLeave={() => setIsDragging(false)}
-        onDrop={onDrop}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDragging(false);
+          onFiles(Array.from(e.dataTransfer.files));
+        }}
         className={cn(
           "flex min-w-0 w-full max-w-full flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed p-8 text-center transition-colors cursor-pointer",
           isDragging ? "border-primary bg-primary/5" : "border-border hover:border-primary/50",
@@ -112,313 +195,246 @@ function DropZone({
         type="file"
         multiple={multiple}
         className="hidden"
-        onChange={onChange}
+        onChange={(e) => {
+          onFiles(Array.from(e.target.files ?? []));
+          e.target.value = "";
+        }}
         disabled={disabled}
       />
     </>
   );
 }
 
-export function DocumentManager({ scrollToTabs }: DocumentManagerProps) {
+/**
+ * Document loaded into the view, a new reference while none is, with the errors of its fields and its save.
+ * A document deleted elsewhere is saved again.
+ */
+function useDocumentEditor() {
   const { t } = useTranslation();
-  const documents = useStore((s) => s.documents);
-  const annotations = useStore((s) => s.annotations);
-  const uploadDocument = useStore((s) => s.uploadDocument);
-  const replaceDocumentFile = useStore((s) => s.replaceDocumentFile);
-  const updateDocument = useStore((s) => s.updateDocument);
-  const deleteDocument = useStore((s) => s.deleteDocument);
-  const documentFormDirty = useDirtyForms((s) => s.document);
+  const editor = useEditor("documents", documentDraft);
+  const [errors, setErrors] = useState<FieldIssue[]>([]);
+  const [saving, startSaving] = useTransition();
+  const { id, draft } = editor;
 
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [pendingEditId, setPendingEditId] = useState<string | null>(null);
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const scrollPendingRef = useRef(false);
-  const [isDragging, setIsDragging] = useState(false);
-  const [uploading, startUpload] = useTransition();
-  const [name, setName] = useState("");
-  const [notes, setNotes] = useState("");
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const reUploadInputRef = useRef<HTMLInputElement>(null);
+  const save = () => {
+    const result = documentContentSchema.safeParse(
+      { name: draft.name, url: optionalText(draft.url), notes: optionalText(draft.notes) },
+      { reportInput: true },
+    );
+    setErrors(fieldErrors(result.error?.issues ?? [], t));
 
-  const startEditing = (id: string | null) => {
-    setEditingId(id);
-    setName(id ? (documents[id]?.name ?? "") : "");
-    setNotes(id ? (documents[id]?.notes ?? "") : "");
-    useDirtyForms.setState({ document: false });
+    if (!result.success) {
+      return;
+    }
+
+    startSaving(async () => {
+      try {
+        await saveDocument(result.data, id ?? undefined, draft.file);
+        toast.success(t(id === null ? "documentManager.created" : "documentManager.saved"));
+        editor.close();
+      } catch (error) {
+        reportError(error);
+      }
+    });
   };
 
-  useEffect(() => {
-    if (scrollPendingRef.current) {
-      scrollPendingRef.current = false;
-      scrollToTabs?.();
-    }
-  });
+  return { ...editor, errors, saving, save };
+}
 
-  // Derived after the hooks, so that the compiler caches it.
+/** Upload of files as new documents, or a new reference without file. */
+function NewDocumentForm() {
+  const { t } = useTranslation();
+  const { draft, change, errors, saving, save } = useDocumentEditor();
+  const [uploading, startUpload] = useTransition();
+
+  const upload = (files: File[]) => {
+    if (files.length === 0) {
+      return;
+    }
+
+    startUpload(async () => {
+      try {
+        const results = await addFiles(files);
+        const duplicates = results.flatMap(({ existing }, i) =>
+          existing === undefined
+            ? []
+            : [t("documentManager.duplicate", { name: files[i].name, existing })],
+        );
+        const added = results.length - duplicates.length;
+
+        if (duplicates.length > 0) {
+          toast.info(duplicates.join("\n"));
+        }
+
+        if (added > 0) {
+          toast.success(t("documentManager.uploadSuccess", { count: added }));
+          scrollToTabs();
+        }
+      } catch (error) {
+        reportError(error);
+      }
+    });
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("documentManager.titleNew")}</CardTitle>
+      </CardHeader>
+      <CardContent className="w-full space-y-4">
+        <DropZone
+          multiple
+          hint={t("documentManager.dropzoneHint", { max: MAX_FILE_SIZE_MB })}
+          disabled={uploading}
+          onFiles={upload}
+        />
+        <p className="text-sm text-muted-foreground">{t("documentManager.referenceDescription")}</p>
+        <DocumentFieldsEditor id="reference" fields={draft} errors={errors} onChange={change} />
+        <Button variant="outline" onClick={save} disabled={saving}>
+          {t("documentManager.addReference")}
+        </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+/** Fields of the document loaded into the view, and a file to attach if it has none. */
+function EditDocumentForm() {
+  const { t } = useTranslation();
+  const { record, draft, change, close, errors, saving, save } = useDocumentEditor();
+  const fileName = record?.file?.name ?? draft.file?.name;
+
+  const attach = (files: File[]) => {
+    if (files.length === 1) {
+      change({ file: files[0] });
+    } else if (files.length > 1) {
+      toast.error(t("documentManager.singleFile"));
+    }
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("documentManager.titleEdit")}</CardTitle>
+      </CardHeader>
+      <CardContent className="w-full space-y-4">
+        <DocumentFieldsEditor id="document" fields={draft} errors={errors} onChange={change} />
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <FileText className="size-4 text-muted-foreground" />
+          <span className="min-w-0 truncate">{fileName ?? t("documentManager.noFile")}</span>
+        </div>
+        {record?.file === undefined && (
+          <DropZone
+            hint={t("documentManager.dropzoneHintAttach")}
+            disabled={saving}
+            onFiles={attach}
+          />
+        )}
+        <div className="flex gap-3">
+          <Button onClick={save} disabled={saving}>
+            {t("common.save")}
+          </Button>
+          <Button variant="outline" onClick={close}>
+            {t("common.cancel")}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+export function DocumentManager() {
+  const { t } = useTranslation();
+  const documents = useDocuments();
+  const annotations = useAnnotations();
+  const editingId = useView((s) => s.editing.documents.id);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const usage = documentUsage(annotations);
   const usageOf = (id: string) => usage.get(id) ?? UNUSED;
   const documentList = Object.entries(documents);
-  const editingDoc = editingId ? documents[editingId] : null;
-
-  const processFiles = (files: File[]) => {
-    const oversized = files.filter((f) => f.size > MAX_FILE_SIZE);
-    const valid = files.filter((f) => f.size <= MAX_FILE_SIZE);
-
-    if (oversized.length > 0) {
-      toast.error(
-        oversized
-          .map((f) =>
-            t("documentManager.fileTooLarge", {
-              name: f.name,
-              max: MAX_FILE_SIZE_MB,
-            }),
-          )
-          .join("\n"),
-      );
-    }
-    if (valid.length === 0) return;
-
-    startUpload(async () => {
-      const results = await Promise.allSettled(valid.map((file) => uploadDocument(file)));
-      const duplicates: string[] = [];
-      const errors: string[] = [];
-      let added = 0;
-
-      for (const [i, result] of results.entries()) {
-        const { name } = valid[i];
-
-        if (result.status === "rejected") {
-          errors.push(
-            t("documentManager.uploadError", { name, message: errorMessage(result.reason) }),
-          );
-        } else if (result.value.duplicate) {
-          const existing = useStore.getState().documents[result.value.id]?.name ?? "";
-          duplicates.push(t("documentManager.duplicate", { name, existing }));
-        } else {
-          added++;
-        }
-      }
-
-      if (duplicates.length > 0) {
-        toast.info(duplicates.join("\n"));
-      }
-
-      if (errors.length > 0) {
-        toast.error(errors.join("\n"));
-      } else if (added > 0) {
-        toast.success(t("documentManager.uploadSuccess", { count: added }));
-        scrollPendingRef.current = true;
-      }
-    });
-  };
-
-  const handleReUpload = (file: File) => {
-    if (!editingId) return;
-    if (file.size > MAX_FILE_SIZE) {
-      toast.error(
-        t("documentManager.fileTooLarge", {
-          name: file.name,
-          max: MAX_FILE_SIZE_MB,
-        }),
-      );
-      return;
-    }
-    startUpload(async () => {
-      try {
-        await replaceDocumentFile(editingId, file);
-        updateDocument(editingId, { notes });
-        toast.success(t("documentManager.saved"));
-        startEditing(null);
-      } catch (err) {
-        toast.error(
-          t("documentManager.uploadError", {
-            name: file.name,
-            message: errorMessage(err),
-          }),
-        );
-      }
-    });
-  };
-
-  const handleEdit = (id: string) => {
-    if (documentFormDirty) {
-      setPendingEditId(id);
-      return;
-    }
-    startEditing(id);
-    scrollPendingRef.current = true;
-  };
 
   const removeDocument = (id: string) => {
-    deleteDocument(id);
-    if (editingId === id) startEditing(null);
-    toast.success(t("documentManager.deleteSuccess"));
+    deleteDocument(id).then(
+      () => toast.success(t("documentManager.deleteSuccess")),
+      (error: unknown) => reportError(error),
+    );
   };
 
-  const handleCancelEdit = () => startEditing(null);
+  const handleDownload = async (sha256: string, name: string) => {
+    const blob = await getFile(sha256).catch(() => undefined);
 
-  const handleDownload = async (id: string) => {
-    const doc = documents[id];
-    if (!doc) return;
-    const blob = await getFile(id);
-    if (!blob) {
+    if (blob) {
+      downloadBlob(blob, name);
+    } else {
       toast.error(t("documentManager.downloadError"));
-      return;
     }
-    downloadBlob(blob, doc.name);
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    const files = Array.from(e.dataTransfer.files);
-    if (files.length > 0) {
-      if (editingId) {
-        handleReUpload(files[0]);
-      } else {
-        processFiles(files);
-      }
-    }
-  };
-
-  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    if (files.length > 0) processFiles(files);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  };
-
-  const handleReUploadInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) handleReUpload(file);
-    if (reUploadInputRef.current) reUploadInputRef.current.value = "";
   };
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            {editingId ? t("documentManager.titleEdit") : t("documentManager.titleNew")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="w-full">
-          {editingId && editingDoc ? (
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="doc-name" className="flex items-center gap-2">
-                  <PenLine className="w-4 h-4" />
-                  {t("documentManager.name")}
-                </Label>
-                <Input
-                  id="doc-name"
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    useDirtyForms.setState({ document: true });
-                  }}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="doc-notes" className="flex items-center gap-2">
-                  <StickyNote className="w-4 h-4" />
-                  {t("documentManager.notes")}
-                </Label>
-                <Textarea
-                  id="doc-notes"
-                  value={notes}
-                  onChange={(e) => {
-                    setNotes(e.target.value);
-                    useDirtyForms.setState({ document: true });
-                  }}
-                  placeholder={t("documentManager.notesPlaceholder")}
-                  rows={3}
-                />
-              </div>
-              <DropZone
-                inputRef={reUploadInputRef}
-                onChange={handleReUploadInputChange}
-                hint={t("documentManager.dropzoneHintEdit")}
-                isDragging={isDragging}
-                setIsDragging={setIsDragging}
-                onDrop={handleDrop}
-                disabled={uploading}
-              />
-              <div className="flex gap-3">
-                <Button
-                  onClick={() => {
-                    updateDocument(editingId, { name, notes });
-                    toast.success(t("documentManager.saved"));
-                    startEditing(null);
-                  }}
-                >
-                  {t("common.save")}
-                </Button>
-                <Button variant="outline" onClick={handleCancelEdit}>
-                  {t("common.cancel")}
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <DropZone
-              inputRef={fileInputRef}
-              multiple
-              onChange={handleFileInputChange}
-              hint={t("documentManager.dropzoneHint", { max: MAX_FILE_SIZE_MB })}
-              isDragging={isDragging}
-              setIsDragging={setIsDragging}
-              onDrop={handleDrop}
-              disabled={uploading}
-            />
-          )}
-        </CardContent>
-      </Card>
+      {editingId === null ? <NewDocumentForm /> : <EditDocumentForm key={editingId} />}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("documentManager.library", { count: documentList.length })}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {documentList.length === 0 ? (
-            <EmptyState
-              message={t("documentManager.empty")}
-              hint={t("documentManager.emptyHint")}
-            />
-          ) : (
-            <div className="space-y-3">
-              {documentList.map(([id, doc]) => (
-                <ListItem
-                  key={id}
-                  onEdit={() => handleEdit(id)}
-                  onDelete={() => setPendingDeleteId(id)}
-                  onDownload={() => handleDownload(id)}
-                >
-                  <div className="flex items-center gap-3 flex-1 min-w-0">
-                    <FileText className="w-5 h-5 text-muted-foreground shrink-0" />
-                    <div className="flex-1 min-w-0">
-                      <div className="font-medium truncate">{doc.name}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {formatFileSize(doc.size)} ·{" "}
-                        <span title={t("documentManager.fingerprintHint")} className="font-mono">
-                          {t("documentManager.fingerprint", { hash: doc.sha256.slice(0, 12) })}
-                        </span>
-                        {usage.has(id) && (
-                          <> · {t("documentManager.usage", { count: usageOf(id).passages })}</>
-                        )}
-                        {doc.updatedAt && (
-                          <> · {t("common.lastEdited", { date: formatTimestamp(doc.updatedAt) })}</>
-                        )}
-                      </div>
-                      {doc.notes && (
-                        <div className="text-xs text-muted-foreground truncate">{doc.notes}</div>
-                      )}
-                    </div>
+      <Library
+        title={t("documentManager.library", { count: documentList.length })}
+        items={documentList}
+        getKey={([id]) => id}
+        searchTexts={([, doc]) => [doc.name, doc.file?.name]}
+        estimateSize={72}
+        empty={
+          <EmptyState message={t("documentManager.empty")} hint={t("documentManager.emptyHint")} />
+        }
+      >
+        {([id, doc]) => {
+          const { file } = doc;
+
+          return (
+            <ListItem
+              onEdit={() => editRecord("documents", id)}
+              onDelete={() => setPendingDeleteId(id)}
+              onDownload={file ? () => void handleDownload(file.sha256, file.name) : undefined}
+            >
+              <div className="flex items-center gap-3 flex-1 min-w-0">
+                <DocumentIcon document={doc} className="w-5 h-5 text-muted-foreground shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium truncate">{doc.name}</span>
+                    <OriginBadge origin={doc.origin} />
                   </div>
-                </ListItem>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                  <div className="text-xs text-muted-foreground">
+                    {file ? (
+                      <>
+                        {formatFileSize(file.size)} ·{" "}
+                        <span title={t("documentManager.fingerprintHint")} className="font-mono">
+                          {t("documentManager.fingerprint", { hash: file.sha256.slice(0, 12) })}
+                        </span>
+                      </>
+                    ) : (
+                      t("documentManager.noFile")
+                    )}
+                    {usage.has(id) && (
+                      <> · {t("documentManager.usage", { count: usageOf(id).passages })}</>
+                    )}
+                    <> · {t("common.lastEdited", { date: formatTimestamp(doc.updatedAt) })}</>
+                  </div>
+                  {doc.url && (
+                    <a
+                      href={doc.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block truncate text-xs text-primary hover:underline"
+                    >
+                      {doc.url}
+                    </a>
+                  )}
+                  {doc.notes && (
+                    <div className="text-xs text-muted-foreground truncate">{doc.notes}</div>
+                  )}
+                </div>
+              </div>
+            </ListItem>
+          );
+        }}
+      </Library>
       <AlertDialog
         open={pendingDeleteId !== null}
         onOpenChange={(open) => {
@@ -451,32 +467,6 @@ export function DocumentManager({ scrollToTabs }: DocumentManagerProps) {
               }}
             >
               {t("common.delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-      <AlertDialog
-        open={pendingEditId !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingEditId(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("form.unsavedChangesTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("form.unsavedChanges")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                startEditing(pendingEditId);
-                setPendingEditId(null);
-                scrollPendingRef.current = true;
-              }}
-            >
-              {t("common.confirm")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

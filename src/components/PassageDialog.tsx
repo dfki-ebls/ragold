@@ -1,10 +1,10 @@
 import { ChevronDown, PencilLine } from "lucide-react";
-import { Component, lazy, type ReactNode, Suspense, useState } from "react";
+import { type ReactNode, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { GradePicker, useChoiceOptions } from "@/components/choices";
+import { AddButtons, GradePicker, useChoiceOptions } from "@/components/choices";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { DocumentIcon, PassageList } from "@/components/PassageCard";
-import { SelectionPopover } from "@/components/SelectionPopover";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -24,58 +24,41 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { LocationEditor, useLocationDraft } from "@/components/LocationEditor";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { ViewerFile } from "@/components/viewers/types";
+import { VIEWERS } from "@/components/viewers/types";
 import { ViewerLoading } from "@/components/viewers/ViewerLoading";
-import { getFile } from "@/lib/fileStorage";
-import { normalizePassage } from "@/lib/match";
 import { clearSelection, type ViewerSelection } from "@/lib/selection";
-import { useStore } from "@/lib/store";
-import { type Document, type Passage, PASSAGE_GRADES, type PassageGrade } from "@/lib/types";
-import { useResource } from "@/lib/useResource";
-import { textOrNull } from "@/lib/utils";
+import { useDocuments, useStoredFile } from "@/lib/store";
+import { type Document, type Passage, PASSAGE_GRADES, type PassageGrade } from "@/lib/schema";
+import { addPassage } from "@/lib/annotation";
+import { locationDraft, type LocationType, withLocation } from "@/lib/location";
 import { type ViewerKind, viewerKind } from "@/lib/viewer";
 
-const VIEWERS = {
-  pdf: lazy(() => import("@/components/viewers/PdfViewer")),
-  docx: lazy(() => import("@/components/viewers/DocxViewer")),
-  spreadsheet: lazy(() => import("@/components/viewers/SpreadsheetViewer")),
-  text: lazy(() => import("@/components/viewers/TextViewer")),
-  image: lazy(() => import("@/components/viewers/ImageViewer")),
-  other: lazy(() => import("@/components/viewers/FileViewer")),
-} satisfies Record<ViewerKind, unknown>;
-
-class ViewerBoundary extends Component<{ fallback: ReactNode; children: ReactNode }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
-  }
-}
-
-/**
- * Document of the passage dialog: an id, null for passages without a document,
- * or undefined while the user has yet to choose.
- */
-type Choice = string | null | undefined;
+/** Location type that each viewer records, the default of manual entries, null if it cannot select. */
+const VIEWER_LOCATION_TYPES: Record<ViewerKind, LocationType | null> = {
+  pdf: "page",
+  html: "heading",
+  text: "line",
+  image: null,
+  other: null,
+};
 
 /** The document of the last passage, else the only document, else none so that the user chooses. */
-function initialChoice(passages: readonly Passage[], documents: Record<string, Document>): Choice {
+function initialChoice(
+  passages: readonly Passage[],
+  documents: Record<string, Document>,
+): string | undefined {
   const last = passages.at(-1);
 
-  if (last && (last.documentId === null || Object.hasOwn(documents, last.documentId))) {
+  if (last && Object.hasOwn(documents, last.documentId)) {
     return last.documentId;
   }
 
   const ids = Object.keys(documents);
 
-  return ids.length > 1 ? undefined : (ids[0] ?? null);
+  return ids.length === 1 ? ids[0] : undefined;
 }
 
 function Message({ children }: { children: ReactNode }) {
@@ -101,58 +84,44 @@ export function PassageDialog({
   onClose,
 }: PassageDialogProps) {
   const { t } = useTranslation();
-  const documents = useStore((s) => s.documents);
-  const [documentId, setDocumentId] = useState<Choice>(() =>
+  const documents = useDocuments();
+  const [documentId, setDocumentId] = useState(() =>
     initialFocus ? initialFocus.documentId : initialChoice(passages, documents),
   );
   const [focus, setFocus] = useState(initialFocus);
   const [selection, setSelection] = useState<ViewerSelection | null>(null);
   const gradeOptions = useChoiceOptions(PASSAGE_GRADES, "passageGrades");
-  const doc = documentId ? documents[documentId] : undefined;
-  const loadFile = async (sha256: string): Promise<ViewerFile | null> => {
-    const blob = documentId ? await getFile(documentId).catch(() => null) : null;
-    return blob && { blob, sha256 };
-  };
-  // Keyed by content, so that a replaced file is loaded again.
-  const file = useResource(doc?.sha256 ?? null, loadFile);
-  const kind = doc ? viewerKind(doc.name) : "other";
+  const doc = documentId === undefined ? undefined : documents[documentId];
+  const file = useStoredFile(doc?.file);
+  const kind = doc?.file ? viewerKind(doc.file.name) : "other";
   const Viewer = VIEWERS[kind];
+  const locationType = VIEWER_LOCATION_TYPES[kind];
   const shown = passages.flatMap((p, i) => (p.documentId === documentId ? [i] : []));
   const highlighted = shown.map((i) => passages[i]);
   // Translated outside of the markup, where the compiler would cache the viewer together with the selection.
-  const listTitle = t(documentId === null ? "passages.listNoDocument" : "passages.listDocument", {
-    count: shown.length,
-  });
+  const listTitle = t("passages.listDocument", { count: shown.length });
 
-  /** Add a passage, or regrade the one with the same text in the same document. */
   const add = (passage: Omit<Passage, "documentId">) => {
     if (documentId === undefined) {
       return;
     }
 
-    const text = normalizePassage(passage.text);
-    const index = passages.findIndex(
-      (p) => p.documentId === documentId && normalizePassage(p.text) === text,
-    );
-
-    onChange(
-      index === -1
-        ? [...passages, { ...passage, documentId }]
-        : passages.with(index, { ...passages[index], grade: passage.grade }),
-    );
-    toast.success(t(index === -1 ? "passages.added" : "passages.updated"));
+    // Omitted rather than undefined, as stored records have no undefined fields.
+    const result = addPassage(passages, withLocation({ ...passage, documentId }, passage.location));
+    onChange(result.passages);
+    toast.success(t(result.added ? "passages.added" : "passages.updated"));
   };
 
-  const pickGrade = (grade: PassageGrade) => {
+  const addSelection = (grade: PassageGrade) => {
     if (selection) {
-      add({ text: selection.text, location: selection.location, grade });
+      add({ ...selection, grade });
     }
 
     clearSelection();
     setSelection(null);
   };
 
-  const choose = (id: string | null) => {
+  const choose = (id: string) => {
     setSelection(null);
     setFocus(undefined);
     setDocumentId(id);
@@ -161,22 +130,24 @@ export function PassageDialog({
   const viewer =
     documentId === undefined ? (
       <Message>{t("passages.choosePrompt")}</Message>
-    ) : documentId === null ? (
-      <Message>{t("passages.noDocumentDescription")}</Message>
-    ) : doc && file === undefined ? (
+    ) : !doc ? (
+      <Message>{t("passages.deletedDocument")}</Message>
+    ) : !doc.file ? (
+      <Message>{t("passages.noFileDescription")}</Message>
+    ) : file === undefined ? (
       <ViewerLoading />
-    ) : doc && file ? (
-      <ViewerBoundary key={documentId} fallback={<Message>{t("viewer.error")}</Message>}>
+    ) : file ? (
+      <ErrorBoundary key={doc.file.sha256} fallback={<Message>{t("viewer.error")}</Message>}>
         <Suspense fallback={<ViewerLoading />}>
           <Viewer
             file={file}
-            name={doc.name}
+            name={doc.file.name}
             passages={highlighted}
             focus={focus?.documentId === documentId ? focus : undefined}
             onSelect={setSelection}
           />
         </Suspense>
-      </ViewerBoundary>
+      </ErrorBoundary>
     ) : (
       <Message>{t("viewer.notFound")}</Message>
     );
@@ -202,7 +173,19 @@ export function PassageDialog({
         />
 
         <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[1fr_22rem]">
-          <div className="min-h-48 overflow-auto rounded-2xl border bg-muted/30 p-4">{viewer}</div>
+          <div className="flex min-h-48 flex-col gap-2">
+            {file && locationType && (
+              <div className="flex flex-wrap items-center gap-2">
+                <AddButtons options={gradeOptions} disabled={!selection} onAdd={addSelection} />
+                <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground italic">
+                  {selection?.text ?? t("passages.selectHint")}
+                </span>
+              </div>
+            )}
+            <div className="min-h-0 flex-1 overflow-auto rounded-2xl border bg-muted/30 p-4">
+              {viewer}
+            </div>
+          </div>
           {documentId !== undefined && (
             <section className="max-h-48 space-y-2 overflow-auto lg:max-h-none">
               <h3 className="text-sm font-medium">{listTitle}</h3>
@@ -217,11 +200,11 @@ export function PassageDialog({
           )}
         </div>
 
-        {documentId !== undefined && (
+        {doc && (
           <ManualEntry
             key={documentId}
-            withoutDocument={documentId === null}
-            defaultOpen={documentId === null || kind === "image" || kind === "other"}
+            defaultOpen={locationType === null}
+            locationType={locationType}
             onAdd={add}
           />
         )}
@@ -229,26 +212,17 @@ export function PassageDialog({
         <DialogFooter>
           <Button onClick={onClose}>{t("common.done")}</Button>
         </DialogFooter>
-
-        <SelectionPopover
-          anchor={selection?.anchor ?? null}
-          title={t("passages.gradeTitle")}
-          excerpt={selection?.text ?? ""}
-          options={gradeOptions}
-          onPick={pickGrade}
-          onClose={() => setSelection(null)}
-        />
       </DialogContent>
     </Dialog>
   );
 }
 
 interface DocumentItem {
-  id: string | null;
-  name: string;
+  id: string;
+  document: Document;
 }
 
-/** Searchable choice of a document, or none for passages without one, with the passage count of each. */
+/** Searchable choice of a document, with the passage count of each. */
 function DocumentPicker({
   documents,
   passages,
@@ -257,16 +231,13 @@ function DocumentPicker({
 }: {
   documents: Record<string, Document>;
   passages: readonly Passage[];
-  value: Choice;
-  onChange: (id: string | null) => void;
+  value: string | undefined;
+  onChange: (id: string) => void;
 }) {
   const { t } = useTranslation();
-  const items: DocumentItem[] = [
-    ...Object.entries(documents)
-      .map(([id, doc]) => ({ id, name: doc.name }))
-      .toSorted((a, b) => a.name.localeCompare(b.name)),
-    { id: null, name: t("passages.noDocument") },
-  ];
+  const items: DocumentItem[] = Object.entries(documents)
+    .map(([id, document]) => ({ id, document }))
+    .toSorted((a, b) => a.document.name.localeCompare(b.document.name));
   const counts = Map.groupBy(passages, (p) => p.documentId);
 
   return (
@@ -278,7 +249,7 @@ function DocumentPicker({
         onValueChange={(item) => {
           if (item) onChange(item.id);
         }}
-        itemToStringLabel={(item) => item.name}
+        itemToStringLabel={(item) => item.document.name}
         isItemEqualToValue={(item, other) => item.id === other.id}
         defaultOpen={value === undefined}
         autoHighlight
@@ -295,9 +266,9 @@ function DocumentPicker({
               const count = counts.get(item.id)?.length;
 
               return (
-                <ComboboxItem key={item.id ?? ""} value={item}>
-                  <DocumentIcon documentId={item.id} className="text-muted-foreground" />
-                  <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                <ComboboxItem key={item.id} value={item}>
+                  <DocumentIcon document={item.document} className="text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate">{item.document.name}</span>
                   {count !== undefined && <Badge variant="secondary">{count}</Badge>}
                 </ComboboxItem>
               );
@@ -310,29 +281,30 @@ function DocumentPicker({
 }
 
 function ManualEntry({
-  withoutDocument,
   defaultOpen,
+  locationType,
   onAdd,
 }: {
-  /** The location then names the source of the passage. */
-  withoutDocument: boolean;
   defaultOpen: boolean;
+  locationType: LocationType | null;
   onAdd: (passage: Omit<Passage, "documentId">) => void;
 }) {
   const { t } = useTranslation();
   const [text, setText] = useState("");
-  const [location, setLocation] = useState("");
   const [grade, setGrade] = useState<PassageGrade | null>(null);
+  const location = useLocationDraft(locationDraft(undefined, locationType));
 
   const submit = () => {
-    if (!grade) {
+    const checked = location.check();
+
+    if (!grade || !text.trim() || !checked?.ok) {
       return;
     }
 
-    onAdd({ text, location: textOrNull(location), grade });
+    onAdd({ text: text.trim(), location: checked.location, grade });
     setText("");
-    setLocation("");
     setGrade(null);
+    location.reset(locationDraft(undefined, location.draft.type));
   };
 
   return (
@@ -343,9 +315,7 @@ function ManualEntry({
         <ChevronDown className="ml-auto size-4 transition-transform group-data-panel-open:rotate-180" />
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-3 pt-3">
-        {!withoutDocument && (
-          <p className="text-sm text-muted-foreground">{t("passages.manualDescription")}</p>
-        )}
+        <p className="text-sm text-muted-foreground">{t("passages.manualDescription")}</p>
         <div className="space-y-1">
           <Label htmlFor="manual-text">{t("passages.manualText")}</Label>
           <Textarea
@@ -357,22 +327,17 @@ function ManualEntry({
             className="max-h-40"
           />
         </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="min-w-48 flex-1 space-y-1">
-            <Label htmlFor="manual-location">
-              {t(withoutDocument ? "passages.manualSource" : "passages.manualLocation")}
-            </Label>
-            <Input
-              id="manual-location"
-              value={location}
-              onChange={(e) => setLocation(e.target.value)}
-              placeholder={t(
-                withoutDocument
-                  ? "passages.manualSourcePlaceholder"
-                  : "passages.manualLocationPlaceholder",
-              )}
-            />
-          </div>
+        <div className="space-y-1">
+          <Label htmlFor="manual-location">{t("location.label")}</Label>
+          <LocationEditor
+            id="manual-location"
+            draft={location.draft}
+            onChange={location.setDraft}
+            error={location.error}
+            onSubmit={submit}
+          />
+        </div>
+        <div className="flex flex-wrap items-end justify-end gap-3">
           <GradePicker value={grade} onChange={setGrade} />
           <Button disabled={!text.trim() || !grade} onClick={submit}>
             {t("passages.manualAdd")}

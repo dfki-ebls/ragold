@@ -1,28 +1,28 @@
-import { MessagesSquare } from "lucide-react";
+import { Import } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
+import type { Origin } from "@/lib/schema";
+import { isWebUrl } from "@/lib/utils";
 
-function isWebUrl(value: string): boolean {
-  return URL.canParse(value) && ["http:", "https:"].includes(new URL(value).protocol);
-}
-
-/** Link to the conversation an annotation was created from, nothing for manual annotations. */
-export function OriginBadge({ origin }: { origin: string | null }) {
+/** Name of the system a record was produced by, linking to its source, nothing for records created in RAGold. */
+export function OriginBadge({ origin }: { origin: Origin | undefined }) {
   const { t } = useTranslation();
 
-  if (origin === null) {
+  if (origin === undefined) {
     return null;
   }
 
+  const { name, version, url } = origin;
+  const system = version === undefined ? name : `${name} ${version}`;
   const badge = (
-    <Badge variant="outline" title={origin}>
-      <MessagesSquare />
-      {t("annotationManager.fromConversation")}
+    <Badge variant="outline" title={t("common.origin", { system })}>
+      <Import />
+      {name}
     </Badge>
   );
 
-  return isWebUrl(origin) ? (
-    <a href={origin} target="_blank" rel="noreferrer" className="inline-flex hover:opacity-80">
+  return url !== undefined && isWebUrl(url) ? (
+    <a href={url} target="_blank" rel="noreferrer" className="inline-flex hover:opacity-80">
       {badge}
     </a>
   ) : (

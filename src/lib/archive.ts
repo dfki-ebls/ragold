@@ -1,151 +1,134 @@
 import dayjs from "dayjs";
-import { v1 as uuidv1 } from "uuid";
 import { z } from "zod";
-import { getFile } from "@/lib/fileStorage";
-import { snapshot, STORE_KEY, useStore } from "@/lib/store";
-import { type AnnotationData, annotationDataSchema, type Document } from "@/lib/types";
-import { downloadBlob } from "@/lib/utils";
-
-/** Parsed zip archive, files are keyed by the document ids of `data`. */
-export interface Archive {
-  data: AnnotationData;
-  files: Map<string, ArrayBuffer>;
-}
+import { AppError } from "@/lib/errors";
+import { datasetSchema, filePath, FORMAT_VERSION } from "@/lib/schema";
+import { type Archive, type ArchiveContent, exportDataset, exportRaw } from "@/lib/store";
+import { downloadBlob, MEGABYTE, sha256 } from "@/lib/utils";
 
 const DATA_FILE = "annotations.json";
 
-function filePath(id: string, doc: Pick<Document, "name">): string {
-  return `files/${id}/${doc.name}`;
+/** Native compression streams are fast enough for these sizes, so workers bring no benefit. */
+const ZIP_OPTIONS = { useWebWorkers: false };
+
+const versionSchema = z.object({ version: z.json().optional() }).catch({});
+
+/** zip.js without workers and fallback codecs, loaded on first use. */
+function zipjs() {
+  return import("@zip.js/zip.js/lib/zip-core-custom.js");
 }
 
-/** Read and validate a zip archive of `annotations.json` and `files/<documentId>/<name>`. */
-export async function readArchive(zipBlob: Blob): Promise<Archive> {
-  const { default: JSZip } = await import("jszip");
-  const zip = await JSZip.loadAsync(zipBlob);
-  const entry = zip.file(DATA_FILE);
+/**
+ * Read and validate a zip archive of `annotations.json` and `files/<sha256>`,
+ * whose files must each match their declared size and hash.
+ * `maxSize` caps the archive and its unpacked entries together in bytes, checked before anything is unzipped.
+ * zip.js rejects an entry that unpacks to more than its declared size,
+ * so capping the sum of the declared sizes bounds what a zip bomb unpacks.
+ */
+export async function readArchive(blob: Blob, maxSize = Infinity): Promise<Archive> {
+  const tooLarge = () => new AppError("archiveTooLarge", { max: Math.floor(maxSize / MEGABYTE) });
+
+  if (blob.size > maxSize) {
+    throw tooLarge();
+  }
+
+  const { BlobReader, ZipReader } = await zipjs();
+  const list = await new ZipReader(new BlobReader(blob), ZIP_OPTIONS).getEntries().catch(() => {
+    throw new AppError("archiveUnreadable");
+  });
+  const entries = new Map(
+    list.flatMap((entry) => (entry.directory ? [] : [[entry.filename, entry] as const])),
+  );
+  const unpacked = list.reduce((sum, { uncompressedSize }) => sum + uncompressedSize, 0);
+
+  if (unpacked > maxSize) {
+    throw tooLarge();
+  }
+
+  const entry = entries.get(DATA_FILE);
 
   if (!entry) {
-    throw new Error(`Invalid archive: ${DATA_FILE} not found`);
+    throw new AppError("dataMissing");
   }
 
-  const result = annotationDataSchema.safeParse(JSON.parse(await entry.async("text")));
+  const json = await entry
+    .arrayBuffer()
+    .then((bytes) => z.json().parse(JSON.parse(new TextDecoder().decode(bytes))))
+    .catch(() => {
+      throw new AppError("archiveUnreadable");
+    });
+  const { version } = versionSchema.parse(json);
 
-  if (!result.success) {
-    throw new Error(`Invalid ${DATA_FILE}: ${z.prettifyError(result.error)}`);
+  if (version !== FORMAT_VERSION) {
+    throw new AppError("versionUnsupported", {
+      version: JSON.stringify(version ?? null),
+      supported: FORMAT_VERSION,
+    });
   }
 
-  const entries = await Promise.all(
-    Object.entries(result.data.documents).flatMap(([id, doc]) => {
-      const file = zip.file(filePath(id, doc));
-      return file ? [file.async("arraybuffer").then((buffer) => [id, buffer] as const)] : [];
-    }),
-  );
+  const data = datasetSchema.parse(json);
+  const files = new Map<string, Blob>();
 
-  return { data: result.data, files: new Map(entries) };
-}
+  // Documents with the same content share one entry, which is read and hashed once.
+  for (const { file } of Object.values(data.documents)) {
+    if (!file) {
+      continue;
+    }
 
-/**
- * Merge an archive into the current project and return the new annotation ids.
- * Everything is validated before anything is written,
- * documents with known content are reused, and all other ids are regenerated.
- * Metadata of the archive only fills fields that are still unset, so what the user entered is kept.
- */
-export async function mergeImport({ data, files }: Archive): Promise<string[]> {
-  const state = useStore.getState();
-  const documents = Object.entries(data.documents);
-  const results = await state.addFiles(
-    documents.map(([id, doc]) => {
-      const buffer = files.get(id);
+    const zipped = entries.get(filePath(file.sha256));
 
-      if (!buffer) {
-        throw new Error(`Missing file for document "${doc.name}"`);
-      }
+    if (!zipped) {
+      throw new AppError("fileMissing", { name: file.name });
+    }
 
-      return { buffer, doc };
-    }),
-  );
-  const idMap = new Map(documents.map(([id], i) => [id, results[i].id]));
-  // The schema guarantees that every passage with a document refers to one of the archive.
-  const annotations = Object.fromEntries(
-    Object.values(data.annotations).map((annotation) => [
-      uuidv1(),
-      {
-        ...annotation,
-        passages: annotation.passages.map((p) => ({
-          ...p,
-          documentId: p.documentId && (idMap.get(p.documentId) ?? p.documentId),
-        })),
-      },
-    ]),
-  );
+    if (zipped.uncompressedSize !== file.size) {
+      throw new AppError("fileMismatch", { name: file.name });
+    }
 
-  useStore.setState((current) => ({
-    annotations: { ...current.annotations, ...annotations },
-    updatedAt: dayjs().toISOString(),
-    author: current.author ?? data.author,
-    project: current.project ?? data.project,
-    notes: current.notes || data.notes,
-  }));
+    if (files.has(file.sha256)) {
+      continue;
+    }
 
-  return Object.keys(annotations);
-}
+    const bytes = await zipped.arrayBuffer().catch(() => undefined);
 
-/** Zip `data` with the files of its documents, a missing file throws unless `skipMissing` is set. */
-async function zipArchive(
-  data: { documents: Record<string, Pick<Document, "name">> },
-  skipMissing = false,
-): Promise<Blob> {
-  const { default: JSZip } = await import("jszip");
-  const zip = new JSZip();
-  // Documents such as PDF, DOCX, or XLSX are compressed already, so only the data is deflated.
-  zip.file(DATA_FILE, JSON.stringify(data, null, 2), { compression: "DEFLATE" });
+    if (!bytes || (await sha256(bytes)) !== file.sha256) {
+      throw new AppError("fileMismatch", { name: file.name });
+    }
 
-  await Promise.all(
-    Object.entries(data.documents).map(async ([id, doc]) => {
-      const file = await getFile(id);
-
-      if (file) {
-        zip.file(filePath(id, doc), file);
-      } else if (!skipMissing) {
-        throw new Error(`Missing file for document "${doc.name}"`);
-      }
-    }),
-  );
-
-  return zip.generateAsync({ type: "blob", compression: "STORE" });
-}
-
-/** Download the current project as a zip archive. */
-export async function exportArchive(): Promise<void> {
-  const now = dayjs();
-  // Validated, since the stored data may lack the author or project that archives require.
-  const data = annotationDataSchema.parse({
-    ...snapshot(useStore.getState()),
-    updatedAt: now.toISOString(),
-  });
-  downloadBlob(await zipArchive(data), `ragold-${now.format("YYYYMMDD-HHmmss")}.zip`);
-  useStore.setState({ updatedAt: data.updatedAt });
-}
-
-// Only the document names are needed to collect the files, everything else is kept as stored.
-const persistedSchema = z.object({
-  state: z.looseObject({
-    documents: z.record(z.string(), z.looseObject({ name: z.string().min(1) })).catch({}),
-  }),
-});
-
-/**
- * Download the stored data as is, even if it does not validate, with every file that is still present.
- * Fixing its `annotations.json` makes the archive importable again.
- */
-export async function exportPersisted(): Promise<void> {
-  const raw = localStorage.getItem(STORE_KEY);
-
-  if (!raw) {
-    throw new Error("No stored data");
+    files.set(file.sha256, new Blob([bytes]));
   }
 
-  const { state } = persistedSchema.parse(JSON.parse(raw));
-  const blob = await zipArchive(state, true);
-  downloadBlob(blob, `ragold-recovery-${dayjs().format("YYYYMMDD-HHmmss")}.zip`);
+  return { data, files };
+}
+
+/** Zip the data deflated and the files stored, since documents such as PDF, DOCX, or XLSX are compressed already. */
+export async function zipArchive({ data, files }: ArchiveContent<object>): Promise<Blob> {
+  const { BlobReader, BlobWriter, TextReader, ZipWriter } = await zipjs();
+  const output = new BlobWriter("application/zip");
+  const writer = new ZipWriter(output, ZIP_OPTIONS);
+  await writer.add(DATA_FILE, new TextReader(JSON.stringify(data, null, 2)));
+
+  for (const [hash, blob] of files) {
+    await writer.add(filePath(hash), new BlobReader(blob), { level: 0 });
+  }
+
+  await writer.close();
+
+  return output.getData();
+}
+
+async function downloadArchive(content: ArchiveContent<object>, prefix: string): Promise<void> {
+  downloadBlob(await zipArchive(content), `${prefix}-${dayjs().format("YYYYMMDD-HHmmss")}.zip`);
+}
+
+/** Download the dataset, and return the names of documents whose file is missing and was left out. */
+export async function exportArchive(): Promise<string[]> {
+  const { missing, ...content } = await exportDataset();
+  await downloadArchive(content, "ragold");
+
+  return missing;
+}
+
+/** Download everything stored as is, which a fixed `annotations.json` makes importable again. */
+export async function exportRawArchive(): Promise<void> {
+  await downloadArchive(await exportRaw(), "ragold-raw");
 }

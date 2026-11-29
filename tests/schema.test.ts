@@ -1,129 +1,169 @@
 import { describe, expect, it } from "vitest";
+import { annotationHints } from "@/lib/annotation";
 import {
-  type AnnotationContent,
-  annotationDataJsonSchema,
-  annotationDataSchema,
-  annotationHints,
-  annotationSchema,
-  SCHEMA_VERSION,
-  storedDataSchema,
-} from "@/lib/types";
+  type Dataset,
+  datasetJsonSchema,
+  datasetSchema,
+  FORMAT_VERSION,
+  withKeyFactImportance,
+} from "@/lib/schema";
 
 const now = "2026-01-01T00:00:00.000Z";
 
-const annotation = {
-  query: "When was RAGold released?",
-  questionType: "simple",
-  answerability: "answerable",
-  passages: [{ documentId: "doc-1", text: "RAGold was released in 2026.", grade: "needed" }],
-  response: "RAGold was released in 2026.",
-  keyFacts: [{ text: "2026", importance: "must" }],
-  createdAt: now,
-  updatedAt: now,
-};
-
-const envelope = {
-  version: SCHEMA_VERSION,
+const dataset: Dataset = {
+  version: FORMAT_VERSION,
   author: "Ann",
   project: "RAGold",
+  language: "en",
+  metadata: { tool: { name: "hivegent" } },
   createdAt: now,
   updatedAt: now,
+  annotations: {
+    "ann-1": {
+      query: "When was RAGold released?",
+      response: "RAGold was released in 2026.",
+      questionType: "simple",
+      answerability: "answerable",
+      passages: [
+        {
+          documentId: "doc-1",
+          text: "RAGold was released in 2026.",
+          grade: "needed",
+          location: { type: "page", from: 1, to: 2 },
+        },
+        { documentId: "doc-2", text: "Released 2026", grade: "irrelevant" },
+      ],
+      keyFacts: [{ text: "2026", importance: "must" }],
+      origin: { name: "hivegent", version: "1.0.0", url: "https://example.org/chat/1#message-2" },
+      createdAt: now,
+      updatedAt: now,
+    },
+  },
+  documents: {
+    "doc-1": {
+      name: "Report",
+      file: { name: "report.pdf", size: 1, sha256: "0".repeat(64) },
+      createdAt: now,
+      updatedAt: now,
+    },
+    "doc-2": {
+      name: "Website",
+      url: "https://example.org",
+      origin: { name: "hivegent" },
+      createdAt: now,
+      updatedAt: now,
+    },
+  },
 };
 
-describe("annotationDataSchema", () => {
-  it("parses v3 data and fills defaults", () => {
-    const result = annotationDataSchema.parse({
-      ...envelope,
-      annotations: { "ann-1": annotation },
-      documents: {
-        "doc-1": { name: "a.txt", size: 1, sha256: "0".repeat(64), createdAt: now, updatedAt: now },
-      },
+const annotation = dataset.annotations["ann-1"];
+
+function issues(data: object) {
+  return datasetSchema.safeParse(data).error?.issues.map(({ path, message }) => ({
+    path: path.join("."),
+    message,
+  }));
+}
+
+describe("datasetSchema", () => {
+  it("reads what it writes", () => {
+    expect(datasetSchema.parse(dataset)).toEqual(dataset);
+  });
+
+  it("trims texts and lowercases hashes", () => {
+    const file = { ...dataset.documents["doc-1"].file, sha256: "A".repeat(64) };
+    const parsed = datasetSchema.parse({
+      ...dataset,
+      author: " Ann\n",
+      documents: { ...dataset.documents, "doc-1": { ...dataset.documents["doc-1"], file } },
     });
 
-    expect(result.annotations["ann-1"]).toMatchObject({
-      origin: null,
-      notes: "",
-      passages: [{ location: null }],
+    expect(parsed.author).toBe("Ann");
+    expect(parsed.documents["doc-1"].file?.sha256).toBe("a".repeat(64));
+  });
+
+  it("rejects unknown fields, nulls, blank texts, malformed formats, and other versions", () => {
+    expect(issues({ ...dataset, extra: 1 })).toHaveLength(1);
+    expect(issues({ ...dataset, notes: null })).toHaveLength(1);
+    expect(issues({ ...dataset, notes: " " })).toHaveLength(1);
+    expect(issues({ ...dataset, createdAt: "2026-01-01T00:00:00+01:00" })).toHaveLength(1);
+    expect(issues({ ...dataset, version: 3 })).toHaveLength(1);
+    expect(issues({ ...dataset, annotations: { " ": annotation } })).toHaveLength(1);
+  });
+
+  it("accepts any HTTP(S) URL as web source and rejects other schemes", () => {
+    const withUrl = (url: string) => ({
+      ...dataset,
+      documents: { ...dataset.documents, "doc-2": { ...dataset.documents["doc-2"], url } },
     });
+
+    expect(issues(withUrl("http://localhost:8080/x"))).toBeUndefined();
+    expect(issues(withUrl("http://10.0.0.1/"))).toBeUndefined();
+    expect(issues(withUrl("ftp://x"))).toHaveLength(1);
   });
 
-  it("requires known documents for passages that have one", () => {
-    const parse = (documentId: string | null) =>
-      annotationDataSchema.safeParse({
-        ...envelope,
-        annotations: {
-          "ann-1": { ...annotation, passages: [{ ...annotation.passages[0], documentId }] },
-        },
-      }).success;
+  it("accepts an origin with any URI and rejects malformed ones", () => {
+    const withOrigin = (origin: object) => ({
+      ...dataset,
+      documents: { ...dataset.documents, "doc-2": { ...dataset.documents["doc-2"], origin } },
+    });
 
-    expect(parse(null)).toBe(true);
-    expect(parse("doc-1")).toBe(false);
+    expect(issues(withOrigin({ name: "tool", url: "urn:isbn:0451450523" }))).toBeUndefined();
+    expect(issues(withOrigin({ version: "1.0.0" }))).toHaveLength(1);
+    expect(issues(withOrigin({ name: " " }))).toHaveLength(1);
+    expect(issues(withOrigin({ name: "tool", url: "chat 1" }))).toHaveLength(1);
+    expect(issues(withOrigin({ name: "tool", extra: 1 }))).toHaveLength(1);
   });
 
-  it("requires the author and project only in archives", () => {
-    const { author: _, ...rest } = envelope;
+  it("checks the rules beyond the JSON Schema", () => {
+    const keyFacts = [
+      { text: "2025", importance: "must" },
+      { text: "2026", importance: "must" },
+      { text: "2026", importance: "nice" },
+    ];
+    const passage = { ...annotation.passages[0], location: { type: "line", from: 3, to: 2 } };
 
-    expect(annotationDataSchema.safeParse(rest).success).toBe(false);
-    expect(storedDataSchema.parse(rest).author).toBeNull();
-  });
-
-  it("rejects other versions", () => {
-    const result = annotationDataSchema.safeParse({ ...envelope, version: 2 });
-
-    expect(result.success).toBe(false);
+    expect(
+      issues({
+        ...dataset,
+        annotations: { a: { ...annotation, keyFacts, passages: [passage] } },
+        documents: { "doc-1": dataset.documents["doc-1"] },
+      }),
+    ).toEqual([
+      { path: "annotations.a.passages.0.location.to", message: "locationOrder" },
+      { path: "annotations.a.keyFacts.0.text", message: "keyFactNotInResponse" },
+      { path: "annotations.a.keyFacts.2.text", message: "keyFactDuplicate" },
+    ]);
+    expect(issues({ ...dataset, documents: {} })).toEqual([
+      { path: "annotations.ann-1.passages.0.documentId", message: "documentMissing" },
+      { path: "annotations.ann-1.passages.1.documentId", message: "documentMissing" },
+    ]);
   });
 
   it("matches the committed schema.json", async () => {
-    await expect(`${JSON.stringify(annotationDataJsonSchema(), null, 2)}\n`).toMatchFileSnapshot(
+    await expect(`${JSON.stringify(datasetJsonSchema(), null, 2)}\n`).toMatchFileSnapshot(
       "../schema.json",
     );
   });
 });
 
-describe("annotationSchema", () => {
-  it("rejects blank required texts and references", () => {
-    expect(annotationSchema.safeParse({ ...annotation, query: " " }).success).toBe(false);
-    expect(annotationSchema.safeParse({ ...annotation, origin: "" }).success).toBe(false);
-  });
+it("hints at passages that contradict the answerability", () => {
+  const needed = annotation.passages.slice(0, 1);
 
-  it("requires an explicit answerability", () => {
-    const { answerability: _, ...rest } = annotation;
-
-    expect(annotationSchema.safeParse(rest).success).toBe(false);
-  });
-
-  it("requires key facts to be excerpts of the response", () => {
-    const result = annotationSchema.safeParse({
-      ...annotation,
-      keyFacts: [...annotation.keyFacts, { text: "2025", importance: "nice" }],
-    });
-
-    expect(result.error?.issues.map((issue) => issue.path)).toEqual([["keyFacts", 1, "text"]]);
-  });
+  expect(annotationHints({ answerability: "unanswerable", passages: needed })).toEqual([
+    "unanswerableWithNeeded",
+  ]);
+  expect(annotationHints({ answerability: "partial", passages: [] })).toEqual([
+    "answerableWithoutNeeded",
+  ]);
+  expect(annotationHints({ answerability: "answerable", passages: needed })).toEqual([]);
 });
 
-describe("annotationHints", () => {
-  const hints = (
-    answerability: AnnotationContent["answerability"],
-    questionType: AnnotationContent["questionType"],
-    neededCount: number,
-  ) =>
-    annotationHints({
-      answerability,
-      questionType,
-      passages: Array.from({ length: neededCount }, () => ({
-        documentId: "doc-1",
-        text: "x",
-        location: null,
-        grade: "needed" as const,
-      })),
-    });
+it("changes the importance of a key fact in place, keeping its metadata", () => {
+  const facts = [{ text: "2026", importance: "nice" as const, metadata: { tool: "x" } }];
 
-  it("flags inconsistent passages", () => {
-    expect(hints("unanswerable", "simple", 1)).toEqual(["unanswerableWithNeeded"]);
-    expect(hints("partial", "simple", 0)).toEqual(["answerableWithoutNeeded"]);
-    expect(hints("answerable", "comparison", 1)).toEqual(["multiPassageFewNeeded"]);
-    expect(hints("answerable", "multi-hop", 2)).toEqual([]);
-    expect(hints("unanswerable", "simple", 0)).toEqual([]);
-  });
+  expect(withKeyFactImportance(facts, "2026", "must")).toEqual([
+    { text: "2026", importance: "must", metadata: { tool: "x" } },
+  ]);
+  expect(withKeyFactImportance(facts, "RAGold", "nice")).toHaveLength(2);
 });

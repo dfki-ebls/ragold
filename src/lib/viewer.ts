@@ -1,221 +1,191 @@
-import { passageLocator } from "@/lib/match";
+import type { Derived, ExtractedParser, Section } from "@/lib/db";
+import { indexAt, type Match, type MatchQuality, type Span } from "@/lib/match";
+import type { Location } from "@/lib/schema";
+import { hintedLocator, type SearchedPassage } from "@/lib/selection";
 
-export type ViewerKind = "pdf" | "docx" | "spreadsheet" | "text" | "image" | "other";
+/** Viewers of files, DOCX and XLSX are shown as their extracted HTML. */
+export type ViewerKind = "pdf" | "html" | "text" | "image" | "other";
 
-function extensions(kind: ViewerKind, list: string): [string, ViewerKind][] {
-  return list.split(" ").map((extension) => [extension, kind]);
+const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp"]);
+
+const TEXT_EXTENSIONS = new Set(
+  (
+    "txt text md markdown rst adoc tex bib csv tsv log json jsonl ndjson xml yaml yml toml " +
+    "ini cfg conf properties env html htm xhtml css scss js mjs cjs ts tsx jsx vue svelte " +
+    "py ipynb r jl java kt scala groovy c h cc cpp hpp cs go rs rb php pl lua swift m " +
+    "sh bash zsh fish ps1 bat sql graphql proto nix dockerfile makefile gradle srt vtt eml"
+  ).split(" "),
+);
+
+/** Lowercase extension of a file name, the whole name if it has none, such as `dockerfile`. */
+function fileExtension(name: string): string {
+  return name.slice(name.lastIndexOf(".") + 1).toLowerCase();
 }
 
-const VIEWER_KINDS = new Map<string, ViewerKind>([
-  ["pdf", "pdf"],
-  ["docx", "docx"],
-  ["xlsx", "spreadsheet"],
-  ...extensions("image", "png jpg jpeg gif webp avif bmp svg ico"),
-  ...extensions(
-    "text",
-    "txt text md markdown rst adoc tex bib csv tsv log json jsonl ndjson xml yaml yml toml " +
-      "ini cfg conf properties env html htm xhtml css scss js mjs cjs ts tsx jsx vue svelte " +
-      "py ipynb r jl java kt scala groovy c h cc cpp hpp cs go rs rb php pl lua swift m " +
-      "sh bash zsh fish ps1 bat sql graphql proto nix dockerfile makefile gradle srt vtt eml",
-  ),
-]);
+/** Parsers of the words of files, text files are decoded when they are searched. */
+export type Parser = ExtractedParser | "text";
+
+/** Parser for a file name, chosen by its extension, undefined for files without words such as images. */
+export function fileParser(name: string): Parser | undefined {
+  const extension = fileExtension(name);
+
+  if (extension === "pdf" || extension === "docx" || extension === "xlsx") {
+    return extension;
+  }
+
+  return TEXT_EXTENSIONS.has(extension) ? "text" : undefined;
+}
+
+/** Parser for a file name whose words are extracted when it is stored, undefined for others. */
+export function extractedParser(name: string): ExtractedParser | undefined {
+  const parser = fileParser(name);
+  return parser === "text" ? undefined : parser;
+}
+
+/** Identity of the words of a content read by a parser, as keyed by its derived content. */
+export function parsedId(sha256: string, parser: Parser): string {
+  return `${sha256}/${parser}`;
+}
 
 /** Viewer for a file name, chosen by its extension. */
 export function viewerKind(name: string): ViewerKind {
-  const dot = name.lastIndexOf(".");
-  return VIEWER_KINDS.get(dot >= 0 ? name.slice(dot + 1).toLowerCase() : "") ?? "other";
-}
+  const parser = fileParser(name);
 
-export interface Span {
-  unit: "page" | "line";
-  /** One-based, inclusive bounds. */
-  from: number;
-  to: number;
-}
-
-/** Language-neutral location of a span, such as `page=4` or `line=10-12`. */
-export function formatSpan({ unit, from, to }: Span): string {
-  return `${unit}=${from === to ? from : `${from}-${to}`}`;
-}
-
-/** Inverse of `formatSpan`, returns null for anything else such as manually entered locations. */
-export function parseSpan(location: string | null): Span | null {
-  const match = location && /^(page|line)=(\d+)(?:-(\d+))?$/.exec(location);
-
-  if (!match) {
-    return null;
+  if (parser === "docx" || parser === "xlsx") {
+    return "html";
   }
 
-  const [, unit, from, to = from] = match;
-
-  return { unit: unit === "page" ? "page" : "line", from: Number(from), to: Number(to) };
+  return parser ?? (IMAGE_EXTENSIONS.has(fileExtension(name)) ? "image" : "other");
 }
 
-/** Decode text as UTF-8, falling back to Windows-1252 for legacy files. */
-export function decodeText(buffer: ArrayBuffer): string {
+/** Decode text as UTF-8, falling back to Windows-1252 for legacy files, with `\n` line breaks only. */
+export async function decodeText(blob: Blob): Promise<string> {
+  const buffer = await blob.arrayBuffer();
+  let text: string;
+
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
   } catch {
-    return new TextDecoder("windows-1252").decode(buffer);
-  }
-}
-
-/** One-based line number of a character offset. */
-export function lineAt(text: string, offset: number): number {
-  let line = 1;
-
-  for (let i = 0; i < offset && i < text.length; i++) {
-    if (text[i] === "\n") {
-      line++;
-    }
+    text = new TextDecoder("windows-1252").decode(buffer);
   }
 
-  return line;
+  return text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
 }
 
-export interface CellRange {
-  sheet: string;
-  /** Zero-based, inclusive bounds. */
-  top: number;
-  left: number;
-  bottom: number;
-  right: number;
-}
+/** Offsets where the lines of `text` start. */
+export function lineStarts(text: string): number[] {
+  const starts = [0];
 
-/** Spreadsheet column label of a zero-based index: 0 is A, 26 is AA. */
-export function columnLabel(index: number): string {
-  let label = "";
-
-  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) {
-    label = String.fromCharCode(65 + ((n - 1) % 26)) + label;
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) {
+    starts.push(i + 1);
   }
 
-  return label;
+  return starts;
 }
 
-function columnIndex(label: string): number {
-  let index = 0;
+/**
+ * Span of the pages or lines of a location in a text of `length` whose parts begin at `starts`,
+ * where the search for its passage starts.
+ */
+export function partSpan(
+  type: "page" | "line",
+  location: Location | undefined,
+  starts: readonly number[],
+  length: number,
+): Span | undefined {
+  return location?.type === type && location.from <= starts.length
+    ? [starts[location.from - 1], starts.at(location.to) ?? length]
+    : undefined;
+}
 
-  for (let i = 0; i < label.length; i++) {
-    index = index * 26 + label.charCodeAt(i) - 64;
+/** Span from the heading of a heading location to the end of `text`, where its passage is searched first. */
+export function headingSpan(text: string, location: Location | undefined): Span | undefined {
+  const start = location?.type === "heading" ? text.indexOf(location.text) : -1;
+  return start >= 0 ? [start, text.length] : undefined;
+}
+
+/** Location of a page or line span, undefined if a bound is unknown. */
+export function spanLocation(
+  type: "page" | "line",
+  from: number | undefined,
+  to: number | undefined,
+): Location | undefined {
+  return from && to ? { type, from: Math.min(from, to), to: Math.max(from, to) } : undefined;
+}
+
+type Locate = (passage: SearchedPassage) => Pick<Match, "quality"> | null;
+
+/** Search for passages in the pages of a PDF, starting at the pages of their location. */
+export function pageLocator(
+  pages: readonly string[],
+): (passage: SearchedPassage) => { page: number; quality: Match["quality"] } | null {
+  const starts: number[] = [];
+  let text = "";
+
+  for (const page of pages) {
+    starts.push(text.length);
+    text += `${page}\n`;
   }
 
-  return index - 1;
-}
-
-/** Normalize a range so that top-left precedes bottom-right. */
-export function normalizeRange(range: CellRange): CellRange {
-  return {
-    sheet: range.sheet,
-    top: Math.min(range.top, range.bottom),
-    left: Math.min(range.left, range.right),
-    bottom: Math.max(range.top, range.bottom),
-    right: Math.max(range.left, range.right),
-  };
-}
-
-/** A1 notation such as `Sheet1!B2:D5`, quoting sheet names that are not plain words. */
-export function formatRange(range: CellRange): string {
-  const { sheet, top, left, bottom, right } = normalizeRange(range);
-  const name = /^\w+$/.test(sheet) ? sheet : `'${sheet.replaceAll("'", "''")}'`;
-  const start = `${columnLabel(left)}${top + 1}`;
-  const end = `${columnLabel(right)}${bottom + 1}`;
-
-  return `${name}!${start === end ? start : `${start}:${end}`}`;
-}
-
-/** Inverse of `formatRange`, returns null for anything else. */
-export function parseRange(location: string | null): CellRange | null {
-  const match =
-    location && /^(?:'((?:[^']|'')+)'|(\w+))!([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(location);
-
-  if (!match) {
-    return null;
-  }
-
-  const [, quoted, plain, startCol, startRow, endCol = startCol, endRow = startRow] = match;
-
-  return normalizeRange({
-    sheet: quoted ? quoted.replaceAll("''", "'") : plain,
-    top: Number(startRow) - 1,
-    left: columnIndex(startCol),
-    bottom: Number(endRow) - 1,
-    right: columnIndex(endCol),
-  });
-}
-
-export type Cell = string | number | boolean | Date | null;
-
-/** Display text of a cell, dates without a time of day are shown as plain dates. */
-export function cellText(value: Cell): string {
-  if (value === null) {
-    return "";
-  }
-
-  if (value instanceof Date) {
-    const iso = value.toISOString();
-    return iso.endsWith("T00:00:00.000Z") ? iso.slice(0, 10) : iso;
-  }
-
-  return String(value);
-}
-
-/** Cells of a range as tab-separated values, one line per row. */
-export function rangeToTsv(rows: readonly (readonly Cell[])[], range: CellRange): string {
-  const { top, left, bottom, right } = normalizeRange(range);
-  const lines: string[] = [];
-
-  for (let r = top; r <= bottom; r++) {
-    const cells: string[] = [];
-
-    for (let c = left; c <= right; c++) {
-      cells.push(cellText(rows[r]?.[c] ?? null));
-    }
-
-    lines.push(cells.join("\t"));
-  }
-
-  return lines.join("\n");
-}
-
-/** Locator of passages in a sheet, as the range from their first to their last cell. */
-export function cellLocator(
-  rows: readonly (readonly Cell[])[],
-  sheet: string,
-): (passage: string) => CellRange | null {
-  const cells: { row: number; column: number; start: number }[] = [];
-  let locate: ((passage: string) => [number, number] | null) | undefined;
-
-  // The text of the sheet is built on the first search.
-  const build = () => {
-    let text = "";
-
-    rows.forEach((row, r) => {
-      row.forEach((cell, c) => {
-        cells.push({ row: r, column: c, start: text.length });
-        text += `${cellText(cell)}\t`;
-      });
-      text += "\n";
-    });
-
-    return passageLocator(text);
-  };
+  const locate = hintedLocator(text, (text, location) =>
+    partSpan("page", location, starts, text.length),
+  );
 
   return (passage) => {
-    const found = (locate ??= build())(passage);
-    const first = found && cells.findLast((cell) => cell.start <= found[0]);
-    const last = found && cells.findLast((cell) => cell.start < found[1]);
-
-    if (!first || !last) {
-      return null;
-    }
-
-    return normalizeRange({
-      sheet,
-      top: first.row,
-      left: first.column,
-      bottom: last.row,
-      right: last.column,
-    });
+    const found = locate(passage);
+    return found && { page: indexAt(starts, found.start) + 1, quality: found.quality };
   };
+}
+
+/** Search for passages in a text file, starting at the lines of their location. */
+export function lineLocator(text: string): {
+  starts: number[];
+  locate: (passage: SearchedPassage) => Match | null;
+} {
+  const starts = lineStarts(text);
+  const locate = hintedLocator(text, (text, location) =>
+    partSpan("line", location, starts, text.length),
+  );
+
+  return { starts, locate };
+}
+
+/** Search for passages in the sections of a document, starting at the heading of their location. */
+function sectionLocator(sections: readonly Section[]): Locate {
+  const text = sections
+    .flatMap(({ heading, text }) => (heading === undefined ? [text] : [heading, text]))
+    .join("\n");
+
+  return hintedLocator(text, headingSpan);
+}
+
+/**
+ * Quality of the matches of passages in a text file or the derived words of a file, undefined if it has none.
+ * A passage missing from a truncated workbook is `incomplete` rather than `none`.
+ */
+export function contentMatcher(
+  content: Derived | string,
+): ((passage: SearchedPassage) => MatchQuality) | undefined {
+  const locate = contentLocator(content);
+  const missing =
+    typeof content !== "string" && content.kind === "sections" && content.truncated
+      ? "incomplete"
+      : "none";
+
+  return locate && ((passage) => locate(passage)?.quality ?? missing);
+}
+
+function contentLocator(content: Derived | string): Locate | undefined {
+  if (typeof content === "string") {
+    return lineLocator(content).locate;
+  }
+
+  switch (content.kind) {
+    case "pages":
+      return pageLocator(content.pages);
+    case "sections":
+      return sectionLocator(content.sections);
+    case "failed":
+      return undefined;
+  }
 }

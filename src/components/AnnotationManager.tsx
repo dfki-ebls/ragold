@@ -1,33 +1,20 @@
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AnnotationForm } from "@/components/AnnotationForm";
 import { EmptyState } from "@/components/EmptyState";
+import { Library } from "@/components/Library";
 import { ListItem } from "@/components/ListItem";
 import { OriginBadge } from "@/components/OriginBadge";
-import { PassageCard } from "@/components/PassageCard";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { PassageList } from "@/components/PassageCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { editAnnotation, useStore, useView } from "@/lib/store";
-import { type Annotation, type AnnotationContent, PASSAGE_GRADES } from "@/lib/types";
+import { type Annotation, PASSAGE_GRADES } from "@/lib/schema";
+import { deleteAnnotation, useAnnotations } from "@/lib/store";
 import { useConfirmAction } from "@/lib/useConfirmAction";
 import { formatTimestamp } from "@/lib/utils";
-
-interface AnnotationManagerProps {
-  scrollToTabs?: () => void;
-}
+import { editRecord, reportError, useView } from "@/lib/view";
 
 function DetailSection({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -67,11 +54,7 @@ function AnnotationItem({
     <div className="space-y-4">
       {annotation.passages.length > 0 && (
         <DetailSection label={t("passages.label")}>
-          <div className="space-y-2">
-            {annotation.passages.map((passage, i) => (
-              <PassageCard key={i} passage={passage} />
-            ))}
-          </div>
+          <PassageList passages={annotation.passages} />
         </DetailSection>
       )}
       <DetailSection label={t("response.label")}>
@@ -147,107 +130,47 @@ function AnnotationItem({
   );
 }
 
-export function AnnotationManager({ scrollToTabs }: AnnotationManagerProps) {
+export function AnnotationManager() {
   const { t } = useTranslation();
-  const annotations = useStore((s) => s.annotations);
+  const annotations = useAnnotations();
   const { isConfirming, confirm } = useConfirmAction();
-  const editingId = useView((s) => s.editingId);
-  const pendingEditId = useView((s) => s.pendingEditId);
-  const setEditingId = (id: string | null) => useView.setState({ editingId: id });
-  const scrollPendingRef = useRef(false);
-
-  useEffect(() => {
-    if (scrollPendingRef.current) {
-      scrollPendingRef.current = false;
-      scrollToTabs?.();
-    }
-  });
-
-  const editingAnnotation = editingId ? annotations[editingId] : null;
+  const editingId = useView((s) => s.editing.annotations.id);
   const entries = Object.entries(annotations);
-
-  const handleSubmit = (data: AnnotationContent) => {
-    const store = useStore.getState();
-    if (editingId) {
-      store.updateAnnotation(editingId, data);
-      setEditingId(null);
-      toast.success(t("annotationManager.updateSuccess"));
-    } else {
-      store.addAnnotation(data);
-      scrollPendingRef.current = true;
-      toast.success(t("annotationManager.createSuccess"));
-    }
-  };
-
-  const handleCancel = () => {
-    setEditingId(null);
-  };
 
   const handleDelete = (id: string) => {
     confirm(id, () => {
-      useStore.getState().deleteAnnotation(id);
-      if (editingId === id) {
-        setEditingId(null);
-      }
-      toast.success(t("annotationManager.deleteSuccess"));
+      deleteAnnotation(id).then(
+        () => toast.success(t("annotationManager.deleteSuccess")),
+        (error: unknown) => reportError(error),
+      );
     });
   };
 
   return (
     <div className="space-y-6">
-      <AnnotationForm
-        key={editingId ?? "new"}
-        annotation={editingAnnotation ?? undefined}
-        onSubmit={handleSubmit}
-        onCancel={editingId ? handleCancel : undefined}
-      />
-      <Card>
-        <CardHeader>
-          <CardTitle>{t("annotationManager.library", { count: entries.length })}</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {entries.length === 0 ? (
-            <EmptyState
-              message={t("annotationManager.empty")}
-              hint={t("annotationManager.emptyHint")}
-            />
-          ) : (
-            <div className="space-y-3">
-              {entries.map(([id, annotation]) => (
-                <AnnotationItem
-                  key={id}
-                  annotation={annotation}
-                  onEdit={() => editAnnotation(id)}
-                  onDelete={() => handleDelete(id)}
-                  deleteConfirm={isConfirming(id)}
-                />
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-      <AlertDialog
-        open={pendingEditId !== null}
-        onOpenChange={(open) => {
-          if (!open) useView.setState({ pendingEditId: null });
-        }}
+      <AnnotationForm key={editingId} />
+      <Library
+        title={t("annotationManager.library", { count: entries.length })}
+        items={entries}
+        getKey={([id]) => id}
+        searchTexts={([, annotation]) => [annotation.query, annotation.response, annotation.notes]}
+        estimateSize={110}
+        empty={
+          <EmptyState
+            message={t("annotationManager.empty")}
+            hint={t("annotationManager.emptyHint")}
+          />
+        }
       >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("form.unsavedChangesTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("form.unsavedChanges")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => useView.setState({ editingId: pendingEditId, pendingEditId: null })}
-            >
-              {t("common.confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        {([id, annotation]) => (
+          <AnnotationItem
+            annotation={annotation}
+            onEdit={() => editRecord("annotations", id)}
+            onDelete={() => handleDelete(id)}
+            deleteConfirm={isConfirming(id)}
+          />
+        )}
+      </Library>
     </div>
   );
 }

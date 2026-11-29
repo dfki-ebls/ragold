@@ -1,31 +1,18 @@
 import dayjs from "dayjs";
 
-/** Text typed into an optional field, null if it is blank. */
-export function textOrNull(value: string): string | null {
-  return value.trim() ? value : null;
+/** Bytes of a megabyte, the unit of the size limits. */
+export const MEGABYTE = 1024 * 1024;
+
+/** Whether a value is an absolute http or https URL, of any host including localhost and IP addresses. */
+export function isWebUrl(value: string): boolean {
+  const protocol = URL.parse(value)?.protocol;
+
+  return protocol === "http:" || protocol === "https:";
 }
 
-/**
- * Returns a unique name by appending a numeric suffix if the name already
- * exists in the provided set. Mimics OS file manager behavior:
- * `report.pdf` -> `report-1.pdf` -> `report-2.pdf`.
- */
-export function uniqueName(desired: string, existing: Iterable<string>): string {
-  const taken = new Set(existing);
-  if (!taken.has(desired)) return desired;
-
-  const dot = desired.lastIndexOf(".");
-  const stem = dot > 0 ? desired.slice(0, dot) : desired;
-  const ext = dot > 0 ? desired.slice(dot) : "";
-
-  let n = 1;
-  while (taken.has(`${stem}-${n}${ext}`)) n++;
-  return `${stem}-${n}${ext}`;
-}
-
-/** Message of an unknown thrown value. */
-export function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+/** Trimmed text of an optional field, undefined if it is blank, so that the field is omitted. */
+export function optionalText(value: string | undefined): string | undefined {
+  return value?.trim() || undefined;
 }
 
 /** Save a blob through a temporary download link. */
@@ -35,7 +22,8 @@ export function downloadBlob(blob: Blob, filename: string): void {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  // Revoked later, since the browser may still read the blob after the click.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 /** Short local date and time of an ISO timestamp. */
@@ -43,43 +31,8 @@ export function formatTimestamp(timestamp: string): string {
   return dayjs(timestamp).format("YYYY-MM-DD HH:mm");
 }
 
-/**
- * Cache the results of `load` for the `size` most recently used keys and dispose evicted ones.
- * Failed loads are not cached.
- */
-export function cached<A, T>(
-  load: (arg: A) => Promise<T>,
-  keyOf: (arg: A) => string,
-  size: number,
-  dispose?: (value: T) => void,
-): (arg: A) => Promise<T> {
-  const entries = new Map<string, Promise<T>>();
-
-  return (arg) => {
-    const key = keyOf(arg);
-    const promise = entries.get(key) ?? load(arg);
-
-    if (!entries.delete(key)) {
-      promise.catch(() => {
-        if (entries.get(key) === promise) entries.delete(key);
-      });
-    }
-
-    // Reinserting moves the key to the end, so the map iterates from the least recently used.
-    entries.set(key, promise);
-
-    for (const [oldest, value] of entries) {
-      if (entries.size <= size) {
-        break;
-      }
-
-      entries.delete(oldest);
-
-      if (dispose) {
-        value.then(dispose, () => undefined);
-      }
-    }
-
-    return promise;
-  };
+/** Lowercase hex SHA-256 digest. */
+export async function sha256(data: BufferSource): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return Array.from(digest, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

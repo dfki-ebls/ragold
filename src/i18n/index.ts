@@ -12,21 +12,31 @@ export const resources = {
 
 export type SupportedLanguage = keyof typeof resources;
 
-export const supportedLanguages = ["en", "de"] as const satisfies readonly SupportedLanguage[];
+const supportedLanguages = ["en", "de"] as const satisfies readonly SupportedLanguage[];
 
-export const defaultLanguage: SupportedLanguage = "en";
+const defaultLanguage: SupportedLanguage = "en";
 
-function detectBrowserLanguage(): SupportedLanguage {
-  const browserLang = navigator.language.split("-")[0];
-  if (supportedLanguages.includes(browserLang as SupportedLanguage)) {
-    return browserLang as SupportedLanguage;
+/** Language of the interface, which is kept apart from the content language of the dataset. */
+const LANGUAGE_KEY = "ragold-language";
+
+function isSupported(language: string | null | undefined): language is SupportedLanguage {
+  return supportedLanguages.some((supported) => supported === language);
+}
+
+function detectLanguage(): SupportedLanguage {
+  const stored = localStorage.getItem(LANGUAGE_KEY);
+  const browser = new Intl.Locale(navigator.language).language;
+
+  if (isSupported(stored)) {
+    return stored;
   }
-  return defaultLanguage;
+
+  return isSupported(browser) ? browser : defaultLanguage;
 }
 
 void i18n.use(initReactI18next).init({
   resources,
-  lng: detectBrowserLanguage(),
+  lng: detectLanguage(),
   fallbackLng: defaultLanguage,
   defaultNS,
   interpolation: {
@@ -34,8 +44,9 @@ void i18n.use(initReactI18next).init({
   },
 });
 
-i18n.on("languageChanged", (lng) => {
-  document.documentElement.lang = lng;
+i18n.on("languageChanged", (language) => {
+  document.documentElement.lang = language;
+  localStorage.setItem(LANGUAGE_KEY, language);
 });
 
 document.documentElement.lang = i18n.language;

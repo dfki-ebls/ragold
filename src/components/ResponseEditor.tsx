@@ -1,107 +1,47 @@
 import { MessageSquare, Trash2, TriangleAlert } from "lucide-react";
-import { type SyntheticEvent, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChoiceToggle, useChoiceOptions } from "@/components/choices";
+import { AddButtons, ChoiceToggle, useChoiceOptions } from "@/components/choices";
 import { FieldError } from "@/components/FieldError";
 import { IconButton } from "@/components/IconButton";
-import { SelectionPopover } from "@/components/SelectionPopover";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { followEdit, occurrences } from "@/lib/keyFacts";
-import { paintHighlight, rangeAnchor, type VirtualAnchor } from "@/lib/selection";
+import { fieldError, type FieldIssue } from "@/lib/errors";
 import {
   isKeyFactInResponse,
   KEY_FACT_IMPORTANCES,
   type KeyFact,
   type KeyFactImportance,
-} from "@/lib/types";
+  withKeyFactImportance,
+} from "@/lib/schema";
 import { cn } from "cn";
 
 interface ResponseEditorProps {
   response: string;
   keyFacts: KeyFact[];
   onChange: (value: { response: string; keyFacts: KeyFact[] }) => void;
-  /** Validation messages keyed by path, such as `response` or `keyFacts.0.text`. */
-  errors: Partial<Record<string, string>>;
+  /** Validation messages with their paths, such as `["keyFacts", 0, "text"]`. */
+  errors: readonly FieldIssue[];
 }
 
-/** Box metrics shared by the textarea and its mirror, so that both wrap the text alike. */
-const TEXT_BOX = "border border-transparent px-3 py-3 text-base md:text-sm";
-
-function textRange(node: Text, start: number, end: number): Range {
-  const range = document.createRange();
-  range.setStart(node, start);
-  range.setEnd(node, end);
-  return range;
-}
-
-/**
- * The ideal answer with key facts that are marked by selecting text in it.
- * A mirror behind the transparent textarea lays out the same text to paint highlights and anchor the popover.
- */
+/** The ideal answer with key facts that are marked by selecting text in it, listed below it. */
 export function ResponseEditor({ response, keyFacts, onChange, errors }: ResponseEditorProps) {
   const { t } = useTranslation();
-  const mirror = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const [pending, setPending] = useState<{ text: string; anchor: VirtualAnchor } | null>(null);
+  const [selected, setSelected] = useState("");
   const importanceOptions = useChoiceOptions(KEY_FACT_IMPORTANCES, "keyFactImportances");
 
-  useEffect(() => {
-    const textNode = mirror.current?.firstChild;
-
-    if (!(textNode instanceof Text)) {
-      return;
-    }
-
-    const cleanups = KEY_FACT_IMPORTANCES.map((importance) => {
-      const ranges = keyFacts
-        .filter((fact) => fact.importance === importance)
-        .flatMap((fact) =>
-          occurrences(response, fact.text).map((start) =>
-            textRange(textNode, start, start + fact.text.length),
-          ),
-        );
-
-      return paintHighlight(`ragold-${importance}`, ranges);
-    });
-
-    return () => cleanups.forEach((cleanup) => cleanup());
-  }, [response, keyFacts]);
-
-  const handleSelect = (event: SyntheticEvent<HTMLTextAreaElement>) => {
-    let { selectionStart: start, selectionEnd: end } = event.currentTarget;
-    const textNode = mirror.current?.firstChild;
-
-    while (start < end && /\s/.test(response[start])) start++;
-    while (end > start && /\s/.test(response[end - 1])) end--;
-
-    setPending(
-      end > start && textNode instanceof Text
-        ? {
-            text: response.slice(start, end),
-            anchor: rangeAnchor(textRange(textNode, start, end), mirror.current ?? undefined),
-          }
-        : null,
-    );
-  };
+  const setKeyFacts = (next: KeyFact[]) => onChange({ response, keyFacts: next });
 
   const addKeyFact = (importance: KeyFactImportance) => {
-    if (pending) {
-      onChange({
-        response,
-        keyFacts: [
-          ...keyFacts.filter((fact) => fact.text !== pending.text),
-          { text: pending.text, importance },
-        ],
-      });
-    }
-
-    // Collapse the selection so that typing after picking does not replace the key fact.
-    if (textarea.current) textarea.current.selectionStart = textarea.current.selectionEnd;
-    setPending(null);
+    setKeyFacts(withKeyFactImportance(keyFacts, selected, importance));
+    // Collapse the selection so that typing afterwards does not replace the key fact.
+    textarea.current?.setSelectionRange(
+      textarea.current.selectionEnd,
+      textarea.current.selectionEnd,
+    );
+    setSelected("");
   };
-
-  const setKeyFacts = (next: KeyFact[]) => onChange({ response, keyFacts: next });
 
   return (
     <div className="space-y-4">
@@ -111,35 +51,20 @@ export function ResponseEditor({ response, keyFacts, onChange, errors }: Respons
           {t("response.label")} *
         </Label>
         <p className="text-sm text-muted-foreground">{t("response.description")}</p>
-        <div className="grid rounded-2xl bg-input/50 *:[grid-area:1/1]">
-          <div
-            ref={mirror}
-            aria-hidden
-            className={cn(
-              TEXT_BOX,
-              "pointer-events-none wrap-break-word whitespace-pre-wrap text-transparent select-none",
-            )}
-          >
-            {response}
-          </div>
-          <Textarea
-            ref={textarea}
-            id="response"
-            value={response}
-            onChange={(e) =>
-              onChange({
-                response: e.target.value,
-                keyFacts: followEdit(response, e.target.value, e.target.selectionEnd, keyFacts),
-              })
-            }
-            onSelect={handleSelect}
-            placeholder={t("response.placeholder")}
-            rows={6}
-            className={cn(TEXT_BOX, "min-h-36 bg-transparent")}
-            aria-invalid={!!errors.response}
-          />
-        </div>
-        <FieldError message={errors.response} />
+        <Textarea
+          ref={textarea}
+          id="response"
+          value={response}
+          onChange={(e) => onChange({ response: e.target.value, keyFacts })}
+          onSelect={({ currentTarget: { value, selectionStart, selectionEnd } }) =>
+            setSelected(value.slice(selectionStart, selectionEnd).trim())
+          }
+          placeholder={t("response.placeholder")}
+          rows={6}
+          className="min-h-36"
+          aria-invalid={!!fieldError(errors, "response")}
+        />
+        <FieldError message={fieldError(errors, "response")} />
       </div>
 
       <div className="space-y-2">
@@ -147,6 +72,9 @@ export function ResponseEditor({ response, keyFacts, onChange, errors }: Respons
         <p className="text-sm text-muted-foreground">
           {response ? t("response.keyFactsDescription") : t("response.emptyHint")}
         </p>
+        <div className="flex flex-wrap gap-2">
+          <AddButtons options={importanceOptions} disabled={!selected} onAdd={addKeyFact} />
+        </div>
         {keyFacts.length === 0 ? (
           <p className="text-sm text-muted-foreground/70 italic">{t("response.noKeyFacts")}</p>
         ) : (
@@ -163,21 +91,12 @@ export function ResponseEditor({ response, keyFacts, onChange, errors }: Respons
                   )}
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="min-w-0 flex-1 text-sm">
-                      <span
-                        className={cn(
-                          "rounded px-1",
-                          !stale && (fact.importance === "must" ? "bg-key-must" : "bg-key-nice"),
-                        )}
-                      >
-                        {fact.text}
-                      </span>
-                    </span>
+                    <span className="min-w-0 flex-1 text-sm">{fact.text}</span>
                     <ChoiceToggle
                       options={importanceOptions}
                       value={fact.importance}
                       onChange={(importance) =>
-                        setKeyFacts(keyFacts.map((f, j) => (j === i ? { ...f, importance } : f)))
+                        setKeyFacts(withKeyFactImportance(keyFacts, fact.text, importance))
                       }
                     />
                     <IconButton
@@ -193,23 +112,15 @@ export function ResponseEditor({ response, keyFacts, onChange, errors }: Respons
                       {t("response.staleKeyFact")}
                     </p>
                   )}
-                  <FieldError message={stale ? undefined : errors[`keyFacts.${i}.text`]} />
+                  <FieldError
+                    message={stale ? undefined : fieldError(errors, "keyFacts", i, "text")}
+                  />
                 </li>
               );
             })}
           </ul>
         )}
       </div>
-
-      <SelectionPopover
-        anchor={pending?.anchor ?? null}
-        title={t("response.keyFactTitle")}
-        excerpt={pending?.text ?? ""}
-        options={importanceOptions}
-        onPick={addKeyFact}
-        onClose={() => setPending(null)}
-        keepFocus
-      />
     </div>
   );
 }

@@ -1,88 +1,113 @@
-import { type RefObject, useEffect, useRef } from "react";
+import { Suspense, use } from "react";
 import { useTranslation } from "react-i18next";
 import { AnnotationManager } from "@/components/AnnotationManager";
 import { DocumentManager } from "@/components/DocumentManager";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { FaqPage } from "@/components/FaqPage";
 import Header from "@/components/Header";
+import { ImportDialog } from "@/components/ImportDialog";
+import { InvalidRecords } from "@/components/InvalidRecords";
 import { MetadataManager } from "@/components/MetadataManager";
-import { RecoveryScreen } from "@/components/RecoveryScreen";
-import { TransferDialog } from "@/components/TransferDialog";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useStore, useView } from "@/lib/store";
+import { useAnnotations, useDocuments } from "@/lib/store";
+import { loadRecord, TABS_ID, useView } from "@/lib/view";
 
-function scrollToStart(ref: RefObject<HTMLElement | null>) {
-  requestAnimationFrame(() => {
-    ref.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  });
+/** The page once the stored data is open, or a recovery screen if that or rendering fails. */
+export default function App({ opening }: { opening: Promise<void> }) {
+  return (
+    <>
+      <ErrorBoundary>
+        <Suspense>
+          <Main opening={opening} />
+        </Suspense>
+      </ErrorBoundary>
+      {/* Outside the boundary, so that transfers are answered even if the data failed to open. */}
+      <ImportDialog />
+    </>
+  );
 }
 
-export default function App() {
+function Main({ opening }: { opening: Promise<void> }) {
+  use(opening);
   const { t } = useTranslation();
-  const annotations = useStore((s) => s.annotations);
-  const documents = useStore((s) => s.documents);
-  const loadError = useStore((s) => s.loadError);
-
+  const annotations = useAnnotations();
+  const documents = useDocuments();
   const activeTab = useView((s) => s.tab);
-  const tabsRef = useRef<HTMLDivElement>(null);
-
-  const scrollToTabs = () => scrollToStart(tabsRef);
-
-  // Bring the form into view whenever an annotation is loaded into it, including by an import.
-  useEffect(
-    () =>
-      useView.subscribe((state, prev) => {
-        if (state.editingId && state.editingId !== prev.editingId) {
-          scrollToStart(tabsRef);
-        }
-      }),
-    [],
-  );
-
-  if (loadError) {
-    return (
-      <RecoveryScreen
-        title={t("loadError.title")}
-        description={t("loadError.description")}
-        details={loadError}
-      />
-    );
-  }
-
-  const annotationCount = Object.keys(annotations).length;
-  const documentCount = Object.keys(documents).length;
 
   return (
     <div className="min-h-screen bg-background">
       <Header />
       <main className="max-w-4xl mx-auto px-4 py-6">
+        <InvalidRecords />
         <MetadataManager />
 
         <Tabs value={activeTab} onValueChange={(tab: string) => useView.setState({ tab })}>
-          <TabsList ref={tabsRef} className="mb-4 flex w-fit flex-wrap gap-1 h-auto mx-auto">
+          <TabsList id={TABS_ID} className="mb-4 flex w-fit flex-wrap gap-1 h-auto mx-auto">
             <TabsTrigger value="guide">{t("tabs.guide")}</TabsTrigger>
             <TabsTrigger value="documents">
-              {t("tabs.documents", { count: documentCount })}
+              {t("tabs.documents", { count: Object.keys(documents).length })}
             </TabsTrigger>
             <TabsTrigger value="annotations">
-              {t("tabs.annotations", { count: annotationCount })}
+              {t("tabs.annotations", { count: Object.keys(annotations).length })}
             </TabsTrigger>
           </TabsList>
 
-          <TabsContent value="guide">
+          {/* Kept mounted, so that switching tabs keeps the state of the forms such as their errors. */}
+          <TabsContent value="guide" keepMounted>
             <FaqPage />
           </TabsContent>
 
-          <TabsContent value="documents">
-            <DocumentManager scrollToTabs={scrollToTabs} />
+          <TabsContent value="documents" keepMounted>
+            <DocumentManager />
           </TabsContent>
 
-          <TabsContent value="annotations">
-            <AnnotationManager scrollToTabs={scrollToTabs} />
+          <TabsContent value="annotations" keepMounted>
+            <AnnotationManager />
           </TabsContent>
         </Tabs>
       </main>
-
-      <TransferDialog />
+      <UnsavedChangesDialog />
     </div>
+  );
+}
+
+/** Confirmation of loading a record into a form with unsaved changes. */
+function UnsavedChangesDialog() {
+  const { t } = useTranslation();
+  const pending = useView((s) => s.pending);
+
+  return (
+    <AlertDialog
+      open={pending !== null}
+      onOpenChange={(open) => {
+        if (!open) useView.setState({ pending: null });
+      }}
+    >
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("form.unsavedChangesTitle")}</AlertDialogTitle>
+          <AlertDialogDescription>{t("form.unsavedChanges")}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            onClick={() => pending && loadRecord(pending.table, pending.id)}
+          >
+            {t("common.confirm")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

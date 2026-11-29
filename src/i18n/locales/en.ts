@@ -14,25 +14,35 @@ export const en = {
     add: "Add",
     update: "Update",
     done: "Done",
+    apply: "Apply",
+    search: "Search...",
+    noMatches: "Nothing matches the search.",
     clickAgain: "Click again",
     lastEdited: "Edited {{date}}",
+    origin: "Created with {{system}}",
   },
   header: {
     title: "RAGold",
     importTooltip: "Add annotations and documents from a zip file to the current project",
     importConfirm:
-      "The annotations and documents of the archive will be added to the current project. Documents with identical content are reused. Continue?",
+      "Import {{annotations}} annotation(s) and {{documents}} document(s) from the archive?",
+    importMerge:
+      "Records with the same id are replaced unless the local one was edited later, and a document keeps its file.",
+    importAdopt: 'The empty field {{field}} is filled with "{{value}}".',
     exportTooltip: "Export annotations and documents as zip",
     exportDisabledMeta: "Author and project must be filled in",
     exportDisabledEmpty: "No annotations available",
     resetTooltip: "Reset the app to its initial state",
-    importSuccess: "Import complete. {{count}} annotation(s) added.",
-    importEmpty: "Import complete. The file contained no annotations.",
+    importSuccess:
+      "Import complete. Annotations: {{annotations.added}} added, {{annotations.updated}} updated, {{annotations.skipped}} kept as edited here later. Documents: {{documents.added}} added, {{documents.updated}} updated, {{documents.skipped}} kept as edited here later.",
+    importConflicts:
+      "These documents were left out, since their file differs from the local document with the same id: {{names}}",
     importError: "Import failed: {{message}}",
     exportUnsavedWarning: "There are unsaved form changes that won't be included in this export.",
     exportSuccess: "Export complete.",
+    exportMissingFiles:
+      "Export complete, but the files of these documents are missing and were left out: {{names}}",
     exportError: "Export failed: {{message}}",
-    resetSuccess: "App reset.",
   },
   metadata: {
     author: "Author",
@@ -41,6 +51,10 @@ export const en = {
     projectPlaceholder: "Project name",
     notes: "Notes (optional)",
     notesPlaceholder: "Optional notes about this dataset...",
+    language: "Content language (optional)",
+    languagePlaceholder: "Language tag such as en, de, or en-US",
+    languageInvalid: "Enter a language tag such as en, de, or en-US.",
+    metadata: "Metadata",
   },
   tabs: {
     annotations: "Annotations ({{count}})",
@@ -52,8 +66,26 @@ export const en = {
     unsavedChanges: "There are unsaved changes that will be lost. Do you want to continue?",
     validationError: "Please check the highlighted fields.",
     required: "Please fill in this field.",
+    invalidFormat: "This value does not have the expected format.",
+  },
+  issues: {
+    invalid: "Invalid value ({{detail}})",
     keyFactNotInResponse: "This key fact no longer appears in the answer.",
+    keyFactDuplicate: "This key fact appears twice.",
     documentMissing: "The document of this passage was deleted.",
+    locationOrder: "The location ends before it starts.",
+  },
+  errors: {
+    archiveTooLarge: "The archive exceeds the limit of {{max}} MB for transfers from other apps.",
+    archiveUnreadable: "The file is not a readable RAGold archive.",
+    dataMissing: "The archive contains no annotations.json.",
+    versionUnsupported:
+      "The archive has format version {{version}}, but RAGold reads only version {{supported}}.",
+    fileMissing: 'The file of "{{name}}" is missing.',
+    fileMismatch: 'The file of "{{name}}" does not match its size or checksum.',
+    fileTooLarge: '"{{name}}" exceeds the {{max}} MB size limit.',
+    documentInvalid:
+      "Passages refer to invalid documents. Export the invalid records to keep them, then remove them.",
   },
   questionTypes: {
     simple: {
@@ -112,6 +144,10 @@ export const en = {
       label: "Helpful",
       description: "Adds useful context but is not required.",
     },
+    irrelevant: {
+      label: "Irrelevant",
+      description: "Does not help to answer the question.",
+    },
     misleading: {
       label: "Misleading",
       description: "Looks relevant but would lead to a wrong answer.",
@@ -131,8 +167,7 @@ export const en = {
     unanswerableWithNeeded:
       "The question is marked as not answerable, but some passages are marked as needed.",
     answerableWithoutNeeded:
-      "The question is marked as answerable, but no passage is marked as needed yet.",
-    multiPassageFewNeeded: "Questions of this type usually draw on at least two needed passages.",
+      "The question is marked as fully or partly answerable, but no passage is marked as needed yet.",
   },
   transfer: {
     title: "Import from another app",
@@ -153,7 +188,6 @@ export const en = {
     notesDescription:
       "Special considerations such as ambiguous terms, time dependencies, or unusual phrasings.",
     notesPlaceholder: "Optional notes...",
-    fromConversation: "From conversation",
     library: "Annotation Library ({{count}})",
     empty: "No annotations yet.",
     emptyHint: "Add an annotation using the form above.",
@@ -170,38 +204,32 @@ export const en = {
   passages: {
     label: "Passages",
     description:
-      "Mark the parts of your documents that matter for the answer and say how important each one is.",
+      "Mark the parts of your documents that matter for the question and grade each one.",
     empty: "No passages yet.",
     add: "Add passages",
-    noDocuments: "No documents yet. Upload them in the Documents tab, or enter passages by hand.",
+    noDocuments:
+      "No documents yet. Upload files or add references without a file in the Documents tab.",
     showInDocument: "Show in document",
     deletedDocument: "Deleted document",
-    noDocument: "Without document",
     noLocation: "No location",
     added: "Passage added.",
-    updated: "This passage was already added, its importance has been updated.",
+    updated: "This passage was already added, its grade has been updated.",
     dialogTitle: "Add passages",
     dialogDescription:
-      "Select text in the document, then choose how important it is. Passages you added are highlighted by importance and listed next to the document.",
+      "Select text in the document, then add it with the button of its grade. Passages you added are highlighted by grade and listed next to the document.",
     document: "Document",
     searchDocuments: "Search documents...",
     noMatch: "No matching document.",
-    choosePrompt:
-      "Choose a document to select passages in it. For text whose file is not available, choose Without document.",
-    noDocumentDescription:
-      "Enter text whose file is not available here, such as a quote from a printed source, and name where it comes from.",
+    choosePrompt: "Choose a document to select passages in it.",
+    noFileDescription:
+      "This document has no file. Enter its passages by hand below, or attach a file in the Documents tab.",
     listDocument: "In this document ({{count}})",
-    listNoDocument: "Without document ({{count}})",
-    gradeTitle: "How important is this passage?",
+    selectHint: "Select text in the document to add it as a passage.",
     manualTitle: "Enter a passage by hand",
     manualDescription:
       "For files that cannot be shown here, or when selecting does not work, paste the text yourself.",
     manualText: "Passage text",
     manualTextPlaceholder: "Paste the text from the document...",
-    manualLocation: "Where in the document (optional)",
-    manualLocationPlaceholder: "page 4, section 2.1, ...",
-    manualSource: "Source (optional)",
-    manualSourcePlaceholder: "Annual report 2024, page 4, ...",
     manualAdd: "Add passage",
   },
   response: {
@@ -213,8 +241,41 @@ export const en = {
     keyFacts: "Key facts",
     keyFactsDescription: "The parts of the answer that a good response has to contain.",
     noKeyFacts: "No key facts yet.",
-    keyFactTitle: "Mark as key fact",
-    staleKeyFact: "No longer part of the answer. Remove it or restore the wording.",
+    staleKeyFact: "No longer part of the answer. Mark it again in the answer and remove this one.",
+  },
+  matchQualities: {
+    exact: {
+      label: "Found",
+      description: "The passage appears in the document as is.",
+    },
+    fuzzy: {
+      label: "Similar",
+      description: "Only a similar text was found in the document. Check the passage.",
+    },
+    none: {
+      label: "Not found",
+      description: "The passage does not appear in the document. Check the passage.",
+    },
+    incomplete: {
+      label: "Not found (partially searched)",
+      description:
+        "The passage does not appear in the searched part of the document, which is too large to be searched completely. Check the passage.",
+    },
+  },
+  location: {
+    label: "Location (optional)",
+    edit: "Edit location",
+    type: "Kind of location",
+    from: "From",
+    to: "To",
+    text: "Heading",
+    invalid: "Enter a valid location or choose no location.",
+    types: {
+      none: "No location",
+      page: "Pages",
+      line: "Lines",
+      heading: "Heading",
+    },
   },
   viewer: {
     loading: "Opening document...",
@@ -223,29 +284,29 @@ export const en = {
     pages: "pages {{from}}-{{to}}",
     line: "line {{from}}",
     lines: "lines {{from}}-{{to}}",
-    sheet: "Sheet",
-    sheetTruncated:
-      "Only the first {{rows}} rows and {{columns}} columns are shown. Enter other cells by hand.",
-    sheetHint: "Drag across cells to select a range.",
     textTruncated: "Showing {{shown}} of {{total}} lines.",
+    sheetsTruncated:
+      "Only the first {{rows}} rows and {{columns}} columns of each sheet are shown and searched.",
     showMore: "Show more",
-    image: "Images cannot be selected. Describe or transcribe the relevant part by hand below.",
     unsupported:
       "This file type cannot be shown here. Open the file, then enter passages by hand below.",
     openFile: "Open file",
+    image: "Images cannot be selected. Describe or transcribe the relevant part by hand below.",
     notFound: "The file is missing from this browser.",
   },
-  loadError: {
-    title: "Stored data could not be loaded",
+  invalid: {
+    title: "{{count}} stored record(s) do not match the format",
     description:
-      "The data in this browser does not match the current format of RAGold. Nothing has been changed or deleted. Export the data, fix the listed fields in its annotations.json, then reset the app and import the archive.",
+      "They are hidden until they are removed. Export the data to keep them, fix them in its annotations.json, and import the archive again.",
+    remove: "Remove invalid records",
   },
+
   errorBoundary: {
     title: "Something went wrong",
     description: "An unexpected error occurred. You can export your data before resetting the app.",
     exportButton: "Export Data",
     exportSuccess: "Data exported successfully.",
-    exportFailed: "Export failed. No data found.",
+    exportFailed: "Export failed.",
     resetButton: "Reset App",
     resetConfirm: "Confirm Reset",
     resetDescription: "Resetting clears all stored data and reloads the app.",
@@ -254,26 +315,31 @@ export const en = {
     contact: "Send the exported file to",
   },
   documentManager: {
-    titleNew: "Upload Documents",
+    titleNew: "Add Documents",
     titleEdit: "Edit Document",
     dropzoneLabel: "Drop files here or click to select",
     dropzoneHint: "Any file type, max {{max}} MB per file. Multiple files supported.",
-    dropzoneHintEdit: "Drop a replacement file or click to select.",
+    dropzoneHintAttach: "Drop a file to attach or click to select.",
     library: "Document Library ({{count}})",
     empty: "No documents yet.",
     emptyHint: "Upload documents using the area above.",
-    fileTooLarge: '"{{name}}" exceeds the {{max}} MB size limit.',
-    uploadError: 'Failed to store "{{name}}": {{message}}',
     uploadSuccess: "{{count}} document(s) uploaded.",
     duplicate: '"{{name}}" has the same content as "{{existing}}" and was not added again.',
     saved: "Document saved.",
+    created: "Document added.",
+    singleFile: "Drop a single file to attach to this document.",
+    referenceDescription:
+      "Or add a reference without a file, such as a printed source or a web page, whose passages you enter by hand.",
+    addReference: "Add reference",
+    noFile: "No file",
     deleteSuccess: "Document deleted.",
     deleteTitle: "Delete document?",
     deleteUnused: '"{{name}}" is not used by any passage and will be deleted.',
     deleteUsed:
       '"{{name}}" is used by {{passages}} passage(s) in {{annotations}} annotation(s). Deleting the document also removes these passages.',
     downloadError: "File not found.",
-    name: "File name",
+    name: "Name",
+    url: "Link (optional)",
     notes: "Notes (optional)",
     notesPlaceholder: "Optional notes about this document...",
     fingerprint: "Fingerprint {{hash}}",

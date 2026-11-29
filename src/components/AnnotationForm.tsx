@@ -7,7 +7,7 @@ import {
   Library,
   CircleQuestionMark,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { ChoiceCards, useChoiceOptions } from "@/components/choices";
@@ -21,86 +21,68 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useDirtyForms, useStore } from "@/lib/store";
+import { annotationDraft, annotationHints, draftContent } from "@/lib/annotation";
+import { fieldError, fieldErrors, type FieldIssue } from "@/lib/errors";
+import { saveAnnotation, useDocuments } from "@/lib/store";
+import { reportError, scrollToTabs, useEditor } from "@/lib/view";
 import {
   ANSWERABILITIES,
-  type AnnotationContent,
-  type AnnotationDraft,
-  annotationContentSchemaFor,
-  annotationHints,
+  annotationContentSchema,
   type Passage,
   QUESTION_TYPES,
-} from "@/lib/types";
-import { useFormErrors } from "@/lib/useFormErrors";
+} from "@/lib/schema";
 
-interface AnnotationFormProps {
-  annotation?: AnnotationContent;
-  onSubmit: (data: AnnotationContent) => void;
-  onCancel?: () => void;
-}
-
-const emptyFormData: AnnotationDraft = {
-  query: "",
-  questionType: null,
-  answerability: null,
-  passages: [],
-  response: "",
-  keyFacts: [],
-  origin: null,
-  notes: "",
-};
-
-type Changes = Partial<AnnotationDraft>;
-
-export function AnnotationForm({ annotation, onSubmit, onCancel }: AnnotationFormProps) {
+/** Form of the annotation loaded into the view, a new one if none is, whose unsaved changes are kept in the view. */
+export function AnnotationForm() {
   const { t } = useTranslation();
-  const documents = useStore((s) => s.documents);
-  const [formData, setFormData] = useState<AnnotationDraft>(annotation ?? emptyFormData);
+  const documents = useDocuments();
+  const { id, draft: formData, change: update, close } = useEditor("annotations", annotationDraft);
   const [viewer, setViewer] = useState<{ focus?: Passage } | null>(null);
-  const { errors, validate, clearErrors } = useFormErrors<string>();
+  const [errors, setErrors] = useState<FieldIssue[]>([]);
   const questionTypeOptions = useChoiceOptions(QUESTION_TYPES, "questionTypes");
   const answerabilityOptions = useChoiceOptions(ANSWERABILITIES, "answerabilities");
 
-  // State is initialized per mount, the parent remounts the form via `key` when switching annotations.
-  useEffect(() => () => useDirtyForms.setState({ annotation: false }), []);
-
-  const update = (changes: Changes) => {
-    setFormData((current) => ({ ...current, ...changes }));
-    useDirtyForms.setState({ annotation: true });
-  };
-
-  const passageError = (index: number) =>
-    Object.entries(errors).find(([path]) => path.startsWith(`passages.${index}.`))?.[1];
+  const passageError = (index: number) => fieldError(errors, "passages", index);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const result = annotationContentSchemaFor(documents).safeParse(formData);
-    const messages: Record<string, string> = {};
+    const result = annotationContentSchema.safeParse(draftContent(formData), { reportInput: true });
+    const messages = [
+      ...fieldErrors(result.error?.issues ?? [], t),
+      ...formData.passages.flatMap((passage, i) =>
+        Object.hasOwn(documents, passage.documentId)
+          ? []
+          : [{ path: ["passages", i, "documentId"], text: t("issues.documentMissing") }],
+      ),
+    ];
 
-    // Custom issues carry i18n keys, all others stem from required fields.
-    for (const issue of result.error?.issues ?? []) {
-      messages[issue.path.join(".")] = t(issue.message, { defaultValue: t("form.required") });
-    }
+    setErrors(messages);
 
-    if (!validate(messages) || !result.success) {
+    if (messages.length > 0 || !result.success) {
       toast.error(t("form.validationError"));
       return;
     }
 
-    onSubmit(result.data);
+    saveAnnotation(result.data, id ?? undefined).then(
+      () => {
+        if (id === null) {
+          toast.success(t("annotationManager.createSuccess"));
+          scrollToTabs();
+        } else {
+          toast.success(t("annotationManager.updateSuccess"));
+        }
 
-    if (!annotation) {
-      setFormData(emptyFormData);
-      useDirtyForms.setState({ annotation: false });
-      clearErrors();
-    }
+        close();
+      },
+      (error: unknown) => reportError(error),
+    );
   };
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>
-          {annotation ? t("annotationManager.titleEdit") : t("annotationManager.titleNew")}
+          {id === null ? t("annotationManager.titleNew") : t("annotationManager.titleEdit")}
         </CardTitle>
         <CardAction>
           <OriginBadge origin={formData.origin} />
@@ -122,9 +104,9 @@ export function AnnotationForm({ annotation, onSubmit, onCancel }: AnnotationFor
               onChange={(e) => update({ query: e.target.value })}
               placeholder={t("annotationManager.queryPlaceholder")}
               rows={2}
-              aria-invalid={!!errors.query}
+              aria-invalid={!!fieldError(errors, "query")}
             />
-            <FieldError message={errors.query} />
+            <FieldError message={fieldError(errors, "query")} />
           </div>
 
           <div className="space-y-2">
@@ -143,7 +125,7 @@ export function AnnotationForm({ annotation, onSubmit, onCancel }: AnnotationFor
               className="sm:grid-cols-2"
               italic
             />
-            <FieldError message={errors.questionType} />
+            <FieldError message={fieldError(errors, "questionType")} />
           </div>
 
           <div className="space-y-2">
@@ -158,7 +140,7 @@ export function AnnotationForm({ annotation, onSubmit, onCancel }: AnnotationFor
               onChange={(answerability) => update({ answerability })}
               className="sm:grid-cols-3"
             />
-            <FieldError message={errors.answerability} />
+            <FieldError message={fieldError(errors, "answerability")} />
           </div>
 
           <div className="space-y-3">
@@ -199,7 +181,7 @@ export function AnnotationForm({ annotation, onSubmit, onCancel }: AnnotationFor
           />
 
           <div className="space-y-2">
-            <Label htmlFor="notes" className="flex items-center gap-2">
+            <Label htmlFor="annotation-notes" className="flex items-center gap-2">
               <StickyNote className="size-4" />
               {t("annotationManager.notes")}
             </Label>
@@ -207,8 +189,8 @@ export function AnnotationForm({ annotation, onSubmit, onCancel }: AnnotationFor
               {t("annotationManager.notesDescription")}
             </p>
             <Textarea
-              id="notes"
-              value={formData.notes}
+              id="annotation-notes"
+              value={formData.notes ?? ""}
               onChange={(e) => update({ notes: e.target.value })}
               placeholder={t("annotationManager.notesPlaceholder")}
               rows={2}
@@ -216,9 +198,9 @@ export function AnnotationForm({ annotation, onSubmit, onCancel }: AnnotationFor
           </div>
 
           <div className="flex gap-3">
-            <Button type="submit">{annotation ? t("common.update") : t("common.add")}</Button>
-            {annotation && onCancel && (
-              <Button type="button" variant="outline" onClick={onCancel}>
+            <Button type="submit">{id === null ? t("common.add") : t("common.update")}</Button>
+            {id !== null && (
+              <Button type="button" variant="outline" onClick={close}>
                 {t("common.cancel")}
               </Button>
             )}

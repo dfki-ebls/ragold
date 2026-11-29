@@ -1,27 +1,37 @@
+import { ThemeProvider } from "next-themes";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./i18n";
 import App from "./App";
-import { ErrorBoundary } from "./components/ErrorBoundary";
-import { ThemeProvider } from "./components/ThemeProvider";
 import { Toaster } from "./components/ui/sonner";
+import { reconcileDerived } from "./lib/extract";
+import { openData } from "./lib/store";
+import { listenForTransfer } from "./lib/transfer";
+import { reportError } from "./lib/view";
 import "./styles.css";
 
 const rootElement = document.getElementById("root");
-
-// Ask the browser not to evict the stored data, denial is fine.
-void navigator.storage?.persist().catch(() => false);
 
 if (!rootElement) {
   throw new Error("Root element not found");
 }
 
+// Ask the browser not to evict the stored data, denial is fine.
+void navigator.storage?.persist().catch(() => false);
+// Started before the data is opened, so that the opener gets an answer even if that fails.
+listenForTransfer();
+
+const opening = openData();
+// A failure to open is shown by the app.
+void opening.then(
+  () => reconcileDerived().catch((error: unknown) => reportError(error)),
+  () => undefined,
+);
+
 createRoot(rootElement).render(
   <StrictMode>
-    <ThemeProvider>
-      <ErrorBoundary>
-        <App />
-      </ErrorBoundary>
+    <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+      <App opening={opening} />
       <Toaster richColors position="top-center" offset="4rem" />
     </ThemeProvider>
   </StrictMode>,

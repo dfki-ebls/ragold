@@ -14,9 +14,10 @@ const faqContent: Record<string, string> = {
 export function FaqPage() {
   const { t, i18n } = useTranslation();
   const raw = faqContent[i18n.language] ?? faqContent.en;
-  const content = contactInfo
-    ? raw.replace("{{CONTACT_NOTE}}", `${t("faq.contact")} ${contactInfo}.`)
-    : raw.replace("\n{{CONTACT_NOTE}}", "");
+  const content = raw.replace(
+    "{{CONTACT_NOTE}}",
+    contactInfo ? `${t("faq.contact")} ${contactInfo}.` : "",
+  );
 
   return (
     <Card>

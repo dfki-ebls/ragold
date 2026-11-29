@@ -1,356 +1,635 @@
-import dayjs from "dayjs";
-import { toast } from "sonner";
-import { v1 as uuidv1 } from "uuid";
+import type { Table } from "dexie";
+import { useLiveQuery, useSuspendingLiveQuery } from "dexie-react-hooks";
+import { v7 as uuidv7 } from "uuid";
 import { z } from "zod";
-import { create } from "zustand";
-import { persist } from "zustand/middleware";
-import i18n, { type SupportedLanguage } from "@/i18n";
-import { deleteFile, putFiles, resetIndexedDb, sha256 } from "@/lib/fileStorage";
+import {
+  db,
+  type Derived,
+  type InvalidRow,
+  newProject,
+  now,
+  PROJECT_KEY,
+  type RecordTable,
+  type Row,
+} from "@/lib/db";
+import { AppError } from "@/lib/errors";
+import { deriveFiles } from "@/lib/extract";
 import {
   type Annotation,
   type AnnotationContent,
-  annotationContentSchemaFor,
+  annotationSchema,
+  type Dataset,
+  datasetSchema,
   type Document,
-  SCHEMA_VERSION,
-  type StoredData,
-  storedDataSchema,
-} from "@/lib/types";
-import { uniqueName } from "@/lib/utils";
+  type DocumentContent,
+  documentSchema,
+  type FileInfo,
+  fileSchema,
+  FORMAT_VERSION,
+  MAX_FILE_SIZE_MB,
+  type Passage,
+  type Project,
+  projectSchema,
+} from "@/lib/schema";
+import { MEGABYTE, sha256 } from "@/lib/utils";
+import { extractedParser } from "@/lib/viewer";
 
-export const STORE_KEY = "ragold-store";
-
-export interface UploadResult {
-  id: string;
-  /** True if a document with the same content already existed and was reused. */
-  duplicate: boolean;
+/** Records by id, as in archives. */
+function byId<T>(rows: readonly Row<T>[]) {
+  return Object.fromEntries(rows.map(({ id, ...row }) => [id, row]));
 }
 
-/** File content with the fields of its document, a declared `sha256` must match the content. */
-export interface DocumentFile {
-  buffer: ArrayBuffer;
-  doc: Pick<Document, "name"> & Partial<Document>;
-  /** Existing document whose file is replaced, a new document is created otherwise. */
-  id?: string;
+async function storedProject(): Promise<Project> {
+  return (await db.project.get(PROJECT_KEY)) ?? newProject();
 }
 
-interface AppState extends StoredData {
-  /** Why the stored data failed to load, which stays untouched while this is set. */
-  loadError: string | null;
-  /** Throws a `ZodError` if the content is invalid or a passage refers to an unknown document. */
-  addAnnotation: (content: AnnotationContent) => string;
-  updateAnnotation: (id: string, content: AnnotationContent) => void;
-  deleteAnnotation: (id: string) => void;
-  /**
-   * Store files in a single transaction and return their document ids in order.
-   * Documents with the same content are reused, and checksums are verified before anything is written.
-   */
-  addFiles: (files: readonly DocumentFile[]) => Promise<UploadResult[]>;
-  /** Stores the file unless a document with the same sha256 exists. */
-  uploadDocument: (file: File) => Promise<UploadResult>;
-  /** Throws if another document already has the same content. */
-  replaceDocumentFile: (id: string, file: File) => Promise<void>;
-  updateDocument: (id: string, data: Partial<Pick<Document, "name" | "notes">>) => void;
-  /** Also removes the passages that refer to the document, so that exports stay consistent. */
-  deleteDocument: (id: string) => void;
+// The stored records are valid since startup, so they are read without parsing.
+// Each query is shared by all components that use it and suspends until its first result.
 
-  setAuthor: (author: string | null) => void;
-  setProject: (project: string | null) => void;
-  setNotes: (notes: string) => void;
-  setLanguage: (language: SupportedLanguage) => void;
+export function useProject(): Project {
+  return useSuspendingLiveQuery(storedProject, ["ragold", "project"]);
 }
 
-/** The persisted and exported part of the state. */
-export function snapshot({
-  version,
-  author,
-  project,
-  notes,
-  language,
-  createdAt,
-  updatedAt,
-  annotations,
-  documents,
-}: StoredData): StoredData {
-  return {
-    version,
-    author,
-    project,
-    notes,
-    language,
-    createdAt,
-    updatedAt,
-    annotations,
-    documents,
-  };
+export function useAnnotations(): Record<string, Annotation> {
+  return useSuspendingLiveQuery(
+    async () => byId(await db.annotations.toArray()),
+    ["ragold", "annotations"],
+  );
 }
 
-function idsBySha(documents: Record<string, Document>): Map<string, string> {
-  return new Map(Object.entries(documents).map(([id, doc]) => [doc.sha256, id]));
+export function useDocuments(): Record<string, Document> {
+  return useSuspendingLiveQuery(
+    async () => byId(await db.documents.toArray()),
+    ["ragold", "documents"],
+  );
 }
 
-function otherNames(documents: Record<string, Document>, excludeId?: string): string[] {
-  return Object.entries(documents)
-    .filter(([id]) => id !== excludeId)
-    .map(([, doc]) => doc.name);
+export function useInvalid(): InvalidRow[] {
+  return useSuspendingLiveQuery(() => db.invalid.toArray(), ["ragold", "invalid"]);
 }
 
-function createEmptyState(): StoredData {
-  const now = dayjs().toISOString();
+/** Stored content of a file with its derived content, null if it is missing, undefined while loading. */
+export function useStoredFile(
+  file: FileInfo | undefined,
+): { blob: Blob; derived?: Derived } | null | undefined {
+  const hash = file?.sha256;
+  const parser = file && extractedParser(file.name);
 
-  return storedDataSchema.parse({
-    version: SCHEMA_VERSION,
-    language: i18n.language,
-    createdAt: now,
-    updatedAt: now,
+  return useLiveQuery(async () => {
+    if (hash === undefined) {
+      return null;
+    }
+
+    const [stored, derived] = await Promise.all([
+      db.files.get(hash),
+      parser && db.derived.get([hash, parser]),
+    ]);
+
+    return stored ? { blob: stored.blob, derived } : null;
+  }, [hash, parser]);
+}
+
+async function quarantine<T>(
+  table: Table<Row<T>, string>,
+  name: RecordTable,
+  schema: z.ZodType<T>,
+): Promise<InvalidRow[]> {
+  const invalid = (await table.toArray()).flatMap(({ id, ...row }) => {
+    const { error } = schema.safeParse(row);
+    return error ? [{ table: name, id, row, issues: error.issues }] : [];
+  });
+  await table.bulkDelete(invalid.map(({ id }) => id));
+
+  return invalid;
+}
+
+/**
+ * Move the stored records that do not match the schema into the invalid table, before the app reads them.
+ * An invalid project starts over, as a missing one does.
+ */
+export function openData(): Promise<void> {
+  return db.transaction("rw", [db.project, db.annotations, db.documents, db.invalid], async () => {
+    const project = await db.project.get(PROJECT_KEY);
+    const { error } = projectSchema.optional().safeParse(project);
+    const invalid = [
+      ...(await quarantine(db.annotations, "annotations", annotationSchema)),
+      ...(await quarantine(db.documents, "documents", documentSchema)),
+    ];
+
+    if (error) {
+      invalid.push({ table: "project", id: PROJECT_KEY, row: project, issues: error.issues });
+      await db.project.delete(PROJECT_KEY);
+    }
+
+    await db.invalid.bulkPut(invalid);
   });
 }
 
-export const useStore = create<AppState>()(
-  persist(
-    (set, get) => ({
-      ...createEmptyState(),
-      loadError: null,
+/**
+ * Run `scope` in one transaction over all tables, so that it is written completely or not at all.
+ * A valid record replaces the invalid one with its key, such as a fixed one, by whichever writer creates it.
+ */
+function write<T>(scope: () => Promise<T>): Promise<T> {
+  return db.transaction("rw", db.tables, async () => {
+    const result = await scope();
+    await deleteReplacedInvalid();
 
-      addAnnotation: (content) => {
-        const id = uuidv1();
-        const now = dayjs().toISOString();
-        const annotation: Annotation = {
-          ...annotationContentSchemaFor(get().documents).parse(content),
-          createdAt: now,
-          updatedAt: now,
-        };
-        set((state) => ({ annotations: { ...state.annotations, [id]: annotation } }));
+    return result;
+  });
+}
 
-        return id;
-      },
+/** Bump the time of the last change of the dataset, within the transaction of the change. */
+async function touch(time: string): Promise<void> {
+  await db.project.update(PROJECT_KEY, { updatedAt: time });
+}
 
-      updateAnnotation: (id, content) => {
-        const existing = get().annotations[id];
+async function checkDocuments(passages: readonly Passage[]): Promise<void> {
+  const ids = await db.documents.bulkGet(passages.map((p) => p.documentId));
+  const issues = passages.flatMap((passage, i): z.core.$ZodIssue[] =>
+    ids[i]
+      ? []
+      : [
+          {
+            code: "custom",
+            message: "documentMissing",
+            path: ["passages", i, "documentId"],
+            input: passage.documentId,
+          },
+        ],
+  );
 
-        if (!existing) {
-          return;
-        }
+  if (issues.length > 0) {
+    throw new z.ZodError(issues);
+  }
+}
 
-        const annotation: Annotation = {
-          ...annotationContentSchemaFor(get().documents).parse(content),
-          createdAt: existing.createdAt,
-          updatedAt: dayjs().toISOString(),
-        };
-        set((state) => ({ annotations: { ...state.annotations, [id]: annotation } }));
-      },
+/** The file that a stored document refers to, if it has a usable one, such as an invalid document. */
+const fileRefSchema = z.object({ file: z.object({ sha256: z.string() }) });
 
-      deleteAnnotation: (id) => {
-        set((state) => {
-          const { [id]: _, ...rest } = state.annotations;
-          return { annotations: rest };
-        });
-      },
+function fileRef(row: unknown) {
+  return fileRefSchema.safeParse(row).data?.file;
+}
 
-      addFiles: async (files) => {
-        const hashes = await Promise.all(files.map(({ buffer }) => sha256(buffer)));
+function isInvalidDocument({ table }: InvalidRow): boolean {
+  return table === "documents";
+}
 
-        files.forEach(({ doc }, i) => {
-          if (doc.sha256 !== undefined && doc.sha256 !== hashes[i]) {
-            throw new Error(`Checksum mismatch for document "${doc.name}"`);
-          }
-        });
+/** The files of the invalid documents among `rows`. */
+function invalidFiles(rows: readonly InvalidRow[]): string[] {
+  return rows.filter(isInvalidDocument).flatMap(({ row }) => fileRef(row)?.sha256 ?? []);
+}
 
-        const known = idsBySha(get().documents);
-        const written = new Map<string, ArrayBuffer>();
-        const planned = files.map(({ buffer, id: target }, i): UploadResult => {
-          const existing = known.get(hashes[i]);
+/**
+ * Delete the files of `hashes` that no document refers to anymore, with their derived content.
+ * Invalid documents count, since the raw export still ships their files.
+ */
+async function deleteUnusedFiles(hashes: readonly string[]): Promise<void> {
+  const [valid, invalid] = await Promise.all([
+    db.documents.where("file.sha256").anyOf(hashes).keys(),
+    db.invalid.toArray(),
+  ]);
+  const used = new Set([...valid, ...invalidFiles(invalid)]);
+  const unused = hashes.filter((hash) => !used.has(hash));
+  await db.files.bulkDelete(unused);
+  await db.derived.where("sha256").anyOf(unused).delete();
+}
 
-          if (existing && existing !== target) {
-            return { id: existing, duplicate: true };
-          }
+/** Delete the invalid records that a valid one with the same key replaced, and their unused files. */
+async function deleteReplacedInvalid(): Promise<void> {
+  const invalid = await db.invalid.toArray();
+  const valid = await Promise.all(
+    invalid.map(({ table, id }) => db.table<unknown, string>(table).get(id)),
+  );
+  const replaced = invalid.filter((_, i) => valid[i] !== undefined);
+  await db.invalid.bulkDelete(replaced.map(({ table, id }) => [table, id]));
+  await deleteUnusedFiles(invalidFiles(replaced));
+}
 
-          const id = target ?? uuidv1();
-          known.set(hashes[i], id);
-          written.set(id, buffer);
-
-          return { id, duplicate: false };
-        });
-
-        await putFiles(written);
-
-        // Concurrent calls may have stored the same content or deleted the target in the meantime.
-        const documents = { ...get().documents };
-        const current = idsBySha(documents);
-        const now = dayjs().toISOString();
-        const results = planned.map((result, i): UploadResult => {
-          const { buffer, doc, id: target } = files[i];
-          const existing = current.get(hashes[i]);
-          const previous = target ? documents[target] : undefined;
-
-          if (result.duplicate || (!target && existing && existing !== result.id)) {
-            if (!result.duplicate) {
-              void deleteFile(result.id).catch(() => undefined);
-            }
-
-            return { id: existing ?? result.id, duplicate: true };
-          }
-
-          if (target && !previous) {
-            return result;
-          }
-
-          documents[result.id] = {
-            notes: "",
-            createdAt: now,
-            ...previous,
-            updatedAt: now,
-            ...doc,
-            name: uniqueName(doc.name, otherNames(documents, result.id)),
-            size: buffer.byteLength,
-            sha256: hashes[i],
-          };
-          current.set(hashes[i], result.id);
-
-          return result;
-        });
-
-        set({ documents });
-
-        return results;
-      },
-
-      uploadDocument: async (file) => {
-        const [result] = await get().addFiles([
-          { buffer: await file.arrayBuffer(), doc: { name: file.name } },
-        ]);
-
-        return result;
-      },
-
-      replaceDocumentFile: async (id, file) => {
-        const [result] = await get().addFiles([
-          { id, buffer: await file.arrayBuffer(), doc: { name: file.name } },
-        ]);
-
-        if (result.duplicate) {
-          throw new Error(`Same content as "${get().documents[result.id].name}"`);
-        }
-      },
-
-      updateDocument: (id, data) => {
-        set((state) => {
-          const doc = state.documents[id];
-
-          if (!doc) {
-            return state;
-          }
-
-          const name =
-            data.name === undefined
-              ? doc.name
-              : uniqueName(data.name, otherNames(state.documents, id));
-
-          return {
-            documents: {
-              ...state.documents,
-              [id]: { ...doc, ...data, name, updatedAt: dayjs().toISOString() },
-            },
-          };
-        });
-      },
-
-      deleteDocument: (id) => {
-        set((state) => {
-          const { [id]: _, ...rest } = state.documents;
-          const now = dayjs().toISOString();
-          const annotations = Object.fromEntries(
-            Object.entries(state.annotations).map(([annotationId, annotation]) => {
-              const passages = annotation.passages.filter((p) => p.documentId !== id);
-
-              return [
-                annotationId,
-                passages.length === annotation.passages.length
-                  ? annotation
-                  : { ...annotation, passages, updatedAt: now },
-              ];
-            }),
-          );
-
-          return { documents: rest, annotations };
-        });
-        void deleteFile(id).catch(() => undefined);
-      },
-
-      setAuthor: (author) => set({ author }),
-      setProject: (project) => set({ project }),
-      setNotes: (notes) => set({ notes }),
-      setLanguage: (language) => {
-        void i18n.changeLanguage(language);
-        set({ language });
-      },
+/** Remove the passages that refer to the documents of `ids`. */
+async function removePassages(ids: ReadonlySet<string>, time: string): Promise<void> {
+  const annotations = await db.annotations.toArray();
+  await db.annotations.bulkPut(
+    annotations.flatMap((annotation) => {
+      const passages = annotation.passages.filter((p) => !ids.has(p.documentId));
+      return passages.length < annotation.passages.length
+        ? [{ ...annotation, passages, updatedAt: time }]
+        : [];
     }),
-    {
-      name: STORE_KEY,
-      partialize: (state) => snapshot(state),
-      // Data that does not validate, such as data of another schema version, is kept for export,
-      // since the app shows only the recovery screen and thus writes nothing while `loadError` is set.
-      merge: (persisted, current) => {
-        if (persisted === undefined) {
-          return current;
-        }
-
-        const result = storedDataSchema.safeParse(persisted);
-
-        return result.success
-          ? { ...current, ...result.data, loadError: null }
-          : { ...current, loadError: z.prettifyError(result.error) };
-      },
-      onRehydrateStorage: () => (state) => {
-        if (state?.language) {
-          void i18n.changeLanguage(state.language);
-        }
-      },
-    },
-  ),
-);
-
-// Keep tabs in sync, the storage event only fires in the tabs that did not write.
-window.addEventListener("storage", (event) => {
-  if (event.key === STORE_KEY) {
-    void useStore.persist.rehydrate();
-  }
-});
-
-/** Unsaved form changes, kept apart so that typing does not persist the whole store. */
-export const useDirtyForms = create(() => ({ annotation: false, document: false }));
-
-/** What the page shows, kept in a store so that imports can open what they added. */
-export const useView = create(() => ({
-  tab: "guide",
-  /** Annotation loaded into the form, which creates a new one while this is null. */
-  editingId: null as string | null,
-  /** Annotation to load once the user agrees to discard unsaved form changes. */
-  pendingEditId: null as string | null,
-}));
-
-/** Load an annotation into the form, after a confirmation if that discards unsaved changes. */
-export function editAnnotation(id: string): void {
-  useView.setState(useDirtyForms.getState().annotation ? { pendingEditId: id } : { editingId: id });
+  );
 }
 
-/** Report an import, and load a single imported annotation into the form, larger imports stay in the library. */
-export function showImported(ids: readonly string[]): void {
-  if (ids.length === 0) {
-    toast.warning(i18n.t("header.importEmpty"));
-    return;
-  }
+/**
+ * Save an annotation, a new one without `id`, and return its id.
+ * A record deleted elsewhere meanwhile is created again.
+ * Throws a `ZodError` if the content is invalid or a passage refers to an unknown document.
+ */
+export function saveAnnotation(content: AnnotationContent, id = uuidv7()): Promise<string> {
+  return write(async () => {
+    const time = now();
+    const existing = await db.annotations.get(id);
+    const annotation = annotationSchema.parse({
+      ...content,
+      createdAt: existing?.createdAt ?? time,
+      updatedAt: time,
+    });
+    await checkDocuments(annotation.passages);
+    await db.annotations.put({ ...annotation, id });
+    await touch(time);
 
-  toast.success(i18n.t("header.importSuccess", { count: ids.length }));
-
-  if (ids.length === 1) {
-    useView.setState({ tab: "annotations" });
-    editAnnotation(ids[0]);
-  }
+    return id;
+  });
 }
 
-/** Clear all persisted app data (IndexedDB and localStorage) and reload. */
-export async function resetApp(): Promise<void> {
-  await resetIndexedDb();
-  localStorage.removeItem(STORE_KEY);
-  window.location.reload();
+export function deleteAnnotation(id: string): Promise<void> {
+  return write(async () => {
+    await db.annotations.delete(id);
+    await touch(now());
+  });
+}
+
+/** Content of a file, read before a transaction, which hashing would end. */
+interface FileContent {
+  info: FileInfo;
+  blob: Blob;
+}
+
+async function readFile(file: File): Promise<FileContent> {
+  if (file.size > MAX_FILE_SIZE_MB * MEGABYTE) {
+    throw new AppError("fileTooLarge", { name: file.name, max: MAX_FILE_SIZE_MB });
+  }
+
+  // Copied, since a file of the user's disk becomes unreadable once it changes.
+  const bytes = await file.bytes();
+  const info = fileSchema.parse({
+    name: file.name,
+    size: bytes.byteLength,
+    sha256: await sha256(bytes),
+  });
+
+  return { info, blob: new Blob([bytes]) };
+}
+
+/**
+ * Extract `files` before the transaction that stores them, which extraction would end,
+ * and return the function that stores the used ones with their derived content within it.
+ */
+async function storeFiles(
+  files: readonly FileContent[],
+): Promise<(used?: readonly FileContent[]) => Promise<void>> {
+  const derived = await deriveFiles(files.map(({ info, blob }) => ({ ...info, blob })));
+
+  return async (used = files) => {
+    const hashes = new Set(used.map(({ info }) => info.sha256));
+    await db.files.bulkPut(used.map(({ info, blob }) => ({ sha256: info.sha256, blob })));
+    await db.derived.bulkPut(derived.filter(({ sha256 }) => hashes.has(sha256)));
+  };
+}
+
+interface UploadResult {
+  id: string;
+  /** Name of the document that already had the content and was reused. */
+  existing?: string;
+}
+
+/** Add a document for each file in one transaction, files with known content reuse their document. */
+export async function addFiles(files: readonly File[]): Promise<UploadResult[]> {
+  const contents = await Promise.all(files.map(readFile));
+  const store = await storeFiles(contents);
+
+  return write(async () => {
+    const time = now();
+    const results: UploadResult[] = [];
+    const added: FileContent[] = [];
+
+    for (const content of contents) {
+      const { info } = content;
+      const existing = await db.documents.where("file.sha256").equals(info.sha256).first();
+
+      if (existing) {
+        results.push({ id: existing.id, existing: existing.name });
+        continue;
+      }
+
+      const id = uuidv7();
+      const document = documentSchema.parse({
+        name: info.name,
+        file: info,
+        createdAt: time,
+        updatedAt: time,
+      });
+      await db.documents.add({ ...document, id });
+      added.push(content);
+      results.push({ id });
+    }
+
+    await store(added);
+    await touch(time);
+
+    return results;
+  });
+}
+
+/**
+ * Save the content of a document, a new one without `id`, and return its id.
+ * A `file` is only attached to a document without one, since the file of a document never changes,
+ * and a new version of a file is a new document. Its origin and metadata are kept.
+ * A record deleted elsewhere meanwhile is created again.
+ */
+export async function saveDocument(
+  content: DocumentContent,
+  id = uuidv7(),
+  file?: File,
+): Promise<string> {
+  const attached = file && (await readFile(file));
+  const store = attached && (await storeFiles([attached]));
+
+  return write(async () => {
+    const existing = await db.documents.get(id);
+    const time = now();
+    const document = documentSchema.parse({
+      ...content,
+      file: existing?.file ?? attached?.info,
+      origin: existing?.origin,
+      metadata: existing?.metadata,
+      createdAt: existing?.createdAt ?? time,
+      updatedAt: time,
+    });
+
+    if (!existing?.file) {
+      await store?.();
+    }
+
+    await db.documents.put({ ...document, id });
+    await touch(time);
+
+    return id;
+  });
+}
+
+/** Delete a document, the passages that refer to it, and its file unless another document has it. */
+export function deleteDocument(id: string): Promise<void> {
+  return write(async () => {
+    const time = now();
+    const document = await db.documents.get(id);
+    await removePassages(new Set([id]), time);
+    await db.documents.delete(id);
+
+    if (document?.file) {
+      await deleteUnusedFiles([document.file.sha256]);
+    }
+
+    await touch(time);
+  });
+}
+
+export async function getFile(hash: string): Promise<Blob | undefined> {
+  return (await db.files.get(hash))?.blob;
+}
+
+export type ProjectFields = Pick<Project, "author" | "project" | "language" | "notes">;
+
+/** Set fields of the project, undefined removes them. */
+export function updateProject(fields: Partial<ProjectFields>): Promise<void> {
+  return write(async () => {
+    const project = projectSchema.parse({
+      ...(await storedProject()),
+      ...fields,
+      updatedAt: now(),
+    });
+    await db.project.put(project, PROJECT_KEY);
+  });
+}
+
+/** Delete the invalid records, the passages that refer to invalid documents, and their unused files. */
+export function deleteInvalid(): Promise<void> {
+  return write(async () => {
+    const time = now();
+    const invalid = await db.invalid.toArray();
+    await removePassages(new Set(invalid.filter(isInvalidDocument).map(({ id }) => id)), time);
+    await db.invalid.clear();
+    await deleteUnusedFiles(invalidFiles(invalid));
+    await touch(time);
+  });
+}
+
+interface ImportCounts {
+  added: number;
+  updated: number;
+  skipped: number;
+}
+
+export interface ImportResult {
+  annotations: ImportCounts;
+  documents: ImportCounts;
+  /** Ids of the annotations that were added or updated. */
+  imported: string[];
+  /** Names of the incoming documents left out, since they have another file than the local ones with their ids. */
+  conflicts: string[];
+}
+
+interface Timestamped {
+  updatedAt: string;
+}
+
+/**
+ * Whether an incoming record was updated no earlier than the local one.
+ * The same time means that the local one was not edited since that export, which would have updated it.
+ */
+function isRecent(incoming: Timestamped, local: Timestamped): boolean {
+  return Date.parse(incoming.updatedAt) >= Date.parse(local.updatedAt);
+}
+
+/** The stored records with the ids of `incoming`, by id. */
+async function storedById<T>(
+  table: Table<Row<T>, string>,
+  incoming: readonly [id: string, record: T][],
+): Promise<Map<string, T>> {
+  const rows = await table.bulkGet(incoming.map(([id]) => id));
+
+  return new Map(rows.flatMap((row): [string, T][] => (row ? [[row.id, row]] : [])));
+}
+
+/** The incoming records that are new or at least as recent as the local ones with the same id, as rows to put. */
+function merge<T extends Timestamped>(
+  incoming: readonly [id: string, record: T][],
+  local: ReadonlyMap<string, T>,
+  counts: ImportCounts,
+): Row<T>[] {
+  return incoming.flatMap(([id, record]) => {
+    const existing = local.get(id);
+
+    if (existing && !isRecent(record, existing)) {
+      counts.skipped++;
+      return [];
+    }
+
+    counts[existing ? "updated" : "added"]++;
+    return [{ ...record, id }];
+  });
+}
+
+/** Fields of the project that an import fills if they are unset. */
+const ADOPTED_FIELDS = ["author", "project", "language", "notes", "metadata"] as const;
+
+/** The unset fields of `project` that an import of `data` fills. */
+export function adoptedFields(project: Project, data: Dataset): (typeof ADOPTED_FIELDS)[number][] {
+  return ADOPTED_FIELDS.filter(
+    (field) => project[field] === undefined && data[field] !== undefined,
+  );
+}
+
+/**
+ * Import an archive in one transaction, keeping its ids.
+ * An incoming record replaces the local one with the same id unless that was updated later.
+ * The file of a document is bound to its id, so an incoming one with another file is left out.
+ * The unset fields of the project are adopted from the archive.
+ */
+export async function importArchive({ data, files }: Archive): Promise<ImportResult> {
+  const documentEntries = Object.entries(data.documents);
+  const annotationEntries = Object.entries(data.annotations);
+  const store = await storeFiles(
+    documentEntries.flatMap(([, { file }]) => {
+      const blob = file && files.get(file.sha256);
+      return file && blob ? [{ info: file, blob }] : [];
+    }),
+  );
+
+  return write(async () => {
+    const counts = {
+      annotations: { added: 0, updated: 0, skipped: 0 },
+      documents: { added: 0, updated: 0, skipped: 0 },
+    };
+    const [localDocuments, localAnnotations, project] = await Promise.all([
+      storedById(db.documents, documentEntries),
+      storedById(db.annotations, annotationEntries),
+      storedProject(),
+    ]);
+    const changesFile = ([id, { file }]: [string, Document]) => {
+      const local = localDocuments.get(id)?.file;
+      return local !== undefined && file?.sha256 !== local.sha256;
+    };
+    const annotations = merge(annotationEntries, localAnnotations, counts.annotations);
+    const documents = merge(
+      documentEntries.filter((entry) => !changesFile(entry)),
+      localDocuments,
+      counts.documents,
+    );
+    const used = documents.flatMap(({ file }) => {
+      if (!file) {
+        return [];
+      }
+
+      const blob = files.get(file.sha256);
+
+      if (!blob) {
+        throw new AppError("fileMissing", { name: file.name });
+      }
+
+      return [{ info: file, blob }];
+    });
+    const adopted = adoptedFields(project, data).map((field) => [field, data[field]]);
+
+    await store(used);
+    await db.documents.bulkPut(documents);
+    await db.annotations.bulkPut(annotations);
+    await db.project.put(
+      projectSchema.parse({ ...project, ...Object.fromEntries(adopted), updatedAt: now() }),
+      PROJECT_KEY,
+    );
+
+    return {
+      ...counts,
+      imported: annotations.map(({ id }) => id),
+      conflicts: documentEntries.filter(changesFile).map(([, { name }]) => name),
+    };
+  });
+}
+
+/** Archive content, `annotations.json` and the content of the files by hash. */
+export interface ArchiveContent<T> {
+  data: T;
+  files: ReadonlyMap<string, Blob>;
+}
+
+/** Validated content of an archive. */
+export type Archive = ArchiveContent<Dataset>;
+
+/** The stored files of documents, possibly invalid ones, by hash. */
+async function storedFiles(documents: Record<string, unknown>): Promise<Map<string, Blob>> {
+  const hashes = new Set(Object.values(documents).flatMap((row) => fileRef(row)?.sha256 ?? []));
+  const rows = await db.files.bulkGet([...hashes]);
+
+  return new Map(rows.flatMap((row) => (row ? [[row.sha256, row.blob]] : [])));
+}
+
+/**
+ * Read the records as a dataset, throws a `ZodError` if it does not validate.
+ * Documents whose file is missing from the browser are exported without it and listed.
+ * Throws an `AppError` if a passage refers to an invalid document, which has to be removed first.
+ */
+export function exportDataset(): Promise<Archive & { missing: string[] }> {
+  return db.transaction("r", db.tables, async () => {
+    const [project, annotations, documents, invalid, hashes] = await Promise.all([
+      storedProject(),
+      db.annotations.toArray(),
+      db.documents.toArray(),
+      db.invalid.toArray(),
+      db.files.toCollection().primaryKeys(),
+    ]);
+    const invalidDocuments = new Set(
+      invalid.flatMap(({ table, id }) => (table === "documents" ? [id] : [])),
+    );
+    const blocked = annotations.some(({ passages }) =>
+      passages.some(({ documentId }) => invalidDocuments.has(documentId)),
+    );
+
+    if (blocked) {
+      throw new AppError("documentInvalid");
+    }
+
+    const stored = new Set(hashes);
+    const missing: string[] = [];
+    const data = datasetSchema.parse({
+      version: FORMAT_VERSION,
+      ...project,
+      annotations: byId(annotations),
+      documents: Object.fromEntries(
+        documents.map(({ id, file, ...document }) => {
+          if (file && !stored.has(file.sha256)) {
+            missing.push(document.name);
+            return [id, document];
+          }
+
+          return [id, { ...document, file }];
+        }),
+      ),
+    });
+
+    return { data, files: await storedFiles(data.documents), missing };
+  });
+}
+
+/** Everything stored as is in the archive layout, the invalid records in their tables, without validation. */
+export function exportRaw(): Promise<ArchiveContent<object>> {
+  return db.transaction("r", db.tables, async () => {
+    const [project, annotations, documents, invalid] = await Promise.all([
+      storedProject(),
+      db.annotations.toArray(),
+      db.documents.toArray(),
+      db.invalid.toArray(),
+    ]);
+    const rawRows = (table: RecordTable) =>
+      Object.fromEntries(
+        invalid.filter((row) => row.table === table).map(({ id, row }) => [id, row]),
+      );
+    const rawProject = invalid.find(({ table }) => table === "project")?.row;
+    const data = {
+      version: FORMAT_VERSION,
+      ...(typeof rawProject === "object" && rawProject !== null ? rawProject : project),
+      annotations: { ...byId(annotations), ...rawRows("annotations") },
+      documents: { ...byId(documents), ...rawRows("documents") },
+    };
+
+    return { data, files: await storedFiles(data.documents) };
+  });
 }

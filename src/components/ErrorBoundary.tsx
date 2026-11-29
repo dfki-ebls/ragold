@@ -3,19 +3,19 @@ import { RecoveryScreen } from "@/components/RecoveryScreen";
 
 interface Props {
   children: ReactNode;
+  /** Shown instead of the children after an error, the recovery screen with the error by default. */
+  fallback?: ReactNode;
 }
 
 interface State {
-  hasError: boolean;
+  caught?: { error: unknown };
 }
 
 export class ErrorBoundary extends Component<Props, State> {
-  state: State = {
-    hasError: false,
-  };
+  state: State = {};
 
-  static getDerivedStateFromError(): Partial<State> {
-    return { hasError: true };
+  static getDerivedStateFromError(error: unknown): State {
+    return { caught: { error } };
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
@@ -23,10 +23,12 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   render(): ReactNode {
-    if (!this.state.hasError) {
+    const { caught } = this.state;
+
+    if (!caught) {
       return this.props.children;
     }
 
-    return <RecoveryScreen />;
+    return this.props.fallback ?? <RecoveryScreen error={caught.error} />;
   }
 }

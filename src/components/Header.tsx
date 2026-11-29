@@ -1,23 +1,14 @@
 import { Download, Globe, Loader2, RotateCcw, Upload } from "lucide-react";
-import { useRef, useState, useTransition } from "react";
+import { useRef, useTransition } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import type { SupportedLanguage } from "@/i18n";
-import { exportArchive, mergeImport, readArchive } from "@/lib/archive";
-import { resetApp, showImported, useDirtyForms, useStore } from "@/lib/store";
+import { exportArchive, readArchive } from "@/lib/archive";
+import { resetApp } from "@/lib/reset";
+import { useAnnotations, useProject } from "@/lib/store";
 import { useConfirmAction } from "@/lib/useConfirmAction";
-import { errorMessage } from "@/lib/utils";
+import { hasDrafts, reportError, useView } from "@/lib/view";
 
 const languageLabels: Record<SupportedLanguage, string> = {
   de: "DE",
@@ -25,56 +16,35 @@ const languageLabels: Record<SupportedLanguage, string> = {
 };
 
 export default function Header() {
-  const { t } = useTranslation();
-  const annotations = useStore((s) => s.annotations);
-  const author = useStore((s) => s.author);
-  const project = useStore((s) => s.project);
-  const language = useStore((s) => s.language);
-  const setLanguage = useStore((s) => s.setLanguage);
+  const { t, i18n } = useTranslation();
+  const annotations = useAnnotations();
+  const project = useProject();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { isConfirming, confirm } = useConfirmAction();
-  const [pendingImportFile, setPendingImportFile] = useState<File | null>(null);
-  const [isExporting, startExport] = useTransition();
+  const [isBusy, startTransition] = useTransition();
+  const language: SupportedLanguage = i18n.language === "de" ? "de" : "en";
 
   const annotationCount = Object.keys(annotations).length;
-  const isMetadataComplete = author !== null && project !== null;
+  const isMetadataComplete = project.author !== undefined && project.project !== undefined;
 
   const handleClear = () => {
     confirm("reset", () => {
-      void resetApp();
-      toast.success(t("header.resetSuccess"));
+      resetApp().catch((error: unknown) => reportError(error));
     });
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    setPendingImportFile(file);
-  };
+    e.target.value = "";
 
-  const handleImportConfirm = async () => {
-    const file = pendingImportFile;
-    setPendingImportFile(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
-    }
-    if (!file) return;
-
-    try {
-      showImported(await mergeImport(await readArchive(file)));
-    } catch (err) {
-      toast.error(
-        t("header.importError", {
-          message: errorMessage(err),
-        }),
-      );
-    }
-  };
-
-  const handleImportCancel = () => {
-    setPendingImportFile(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = "";
+    if (file) {
+      startTransition(async () => {
+        try {
+          useView.setState({ importing: { archive: await readArchive(file) } });
+        } catch (error) {
+          reportError(error, "header.importError");
+        }
+      });
     }
   };
 
@@ -83,120 +53,98 @@ export default function Header() {
       toast.warning(t("header.exportDisabledMeta"));
       return;
     }
+
     if (annotationCount === 0) {
       toast.warning(t("header.exportDisabledEmpty"));
       return;
     }
-    const { annotation, document } = useDirtyForms.getState();
-    const hasUnsaved = annotation || document;
-    startExport(async () => {
+
+    const unsaved = hasDrafts();
+    startTransition(async () => {
       try {
-        await exportArchive();
-        if (hasUnsaved) {
+        const missing = await exportArchive();
+
+        if (missing.length > 0) {
+          toast.warning(t("header.exportMissingFiles", { names: missing.join(", ") }));
+        } else if (unsaved) {
           toast.warning(t("header.exportUnsavedWarning"));
         } else {
           toast.success(t("header.exportSuccess"));
         }
-      } catch (err) {
-        toast.error(
-          t("header.exportError", {
-            message: errorMessage(err),
-          }),
-        );
+      } catch (error) {
+        reportError(error, "header.exportError");
       }
     });
   };
 
   const toggleLanguage = () => {
-    const next: SupportedLanguage = language === "de" ? "en" : "de";
-    setLanguage(next);
+    void i18n.changeLanguage(language === "de" ? "en" : "de");
   };
 
   return (
-    <>
-      <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-        <div className="max-w-4xl mx-auto px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <h1 className="text-lg font-semibold">{t("header.title")}</h1>
+    <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
+      <div className="max-w-4xl mx-auto px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-lg font-semibold">{t("header.title")}</h1>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={toggleLanguage}
-              title={language === "de" ? "Switch to English" : "Auf Deutsch wechseln"}
-            >
-              <Globe className="w-4 h-4 mr-2" />
-              {languageLabels[language]}
-            </Button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".zip"
-              onChange={handleFileChange}
-              className="hidden"
-              id="import-file"
-            />
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => fileInputRef.current?.click()}
-              title={t("header.importTooltip")}
-            >
-              <Upload className="w-4 h-4 mr-2" />
-              {t("common.import")}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleExport}
-              disabled={isExporting}
-              title={
-                !isMetadataComplete
-                  ? t("header.exportDisabledMeta")
-                  : annotationCount === 0
-                    ? t("header.exportDisabledEmpty")
-                    : t("header.exportTooltip")
-              }
-            >
-              {isExporting ? (
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              ) : (
-                <Download className="w-4 h-4 mr-2" />
-              )}
-              {t("common.export")}
-            </Button>
-            <Button
-              variant={isConfirming("reset") ? "destructive" : "ghost"}
-              size="sm"
-              onClick={handleClear}
-              title={t("header.resetTooltip")}
-            >
-              <RotateCcw className="w-4 h-4 mr-2" />
-              {isConfirming("reset") ? t("common.confirm") : t("common.reset")}
-            </Button>
-          </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={toggleLanguage}
+            title={language === "de" ? "Switch to English" : "Auf Deutsch wechseln"}
+          >
+            <Globe className="w-4 h-4 mr-2" />
+            {languageLabels[language]}
+          </Button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".zip"
+            onChange={handleFileChange}
+            className="hidden"
+            id="import-file"
+          />
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isBusy}
+            title={t("header.importTooltip")}
+          >
+            <Upload className="w-4 h-4 mr-2" />
+            {t("common.import")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExport}
+            disabled={isBusy}
+            title={
+              !isMetadataComplete
+                ? t("header.exportDisabledMeta")
+                : annotationCount === 0
+                  ? t("header.exportDisabledEmpty")
+                  : t("header.exportTooltip")
+            }
+          >
+            {isBusy ? (
+              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4 mr-2" />
+            )}
+            {t("common.export")}
+          </Button>
+          <Button
+            variant={isConfirming("reset") ? "destructive" : "ghost"}
+            size="sm"
+            onClick={handleClear}
+            title={t("header.resetTooltip")}
+          >
+            <RotateCcw className="w-4 h-4 mr-2" />
+            {isConfirming("reset") ? t("common.confirm") : t("common.reset")}
+          </Button>
         </div>
-      </header>
-
-      <AlertDialog
-        open={pendingImportFile !== null}
-        onOpenChange={(open) => {
-          if (!open) handleImportCancel();
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("common.import")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("header.importConfirm")}</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={handleImportConfirm}>
-              {t("common.confirm")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+      </div>
+    </header>
   );
 }

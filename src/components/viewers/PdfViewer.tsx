@@ -1,83 +1,21 @@
-import "@/components/viewers/pdfjs";
+// Imported first, since the viewer reads the library from the global scope that this module sets.
+import { openPdf } from "@/lib/pdfjs";
 import "pdfjs-dist/web/pdf_viewer.css";
-import { getDocument, type PDFDocumentProxy } from "pdfjs-dist";
 import { EventBus, LinkTarget, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import { useEffect, useRef, useState } from "react";
-import { type ViewerPassage, type ViewerProps, viewerLoader } from "@/components/viewers/types";
+import type { ViewerProps } from "@/components/viewers/types";
 import { ViewerLoading } from "@/components/viewers/ViewerLoading";
-import { passageLocator } from "@/lib/match";
 import {
   closestData,
-  findTextRange,
   focusRange,
   type GradedRange,
   paintGrades,
   passageRanges,
-  rangeAnchor,
   selectionHandlers,
+  textSearch,
+  type ViewerPassage,
 } from "@/lib/selection";
-import { useResource } from "@/lib/useResource";
-import { formatSpan } from "@/lib/viewer";
-
-interface Pdf {
-  proxy: PDFDocumentProxy;
-  /** Number of the page where a passage starts, null if it is not found. */
-  pageOf: (passage: string) => Promise<number | null>;
-}
-
-function extractPages(proxy: PDFDocumentProxy): Promise<string[]> {
-  return Promise.all(
-    Array.from({ length: proxy.numPages }, async (_, i) => {
-      const { items } = await (await proxy.getPage(i + 1)).getTextContent();
-      // Line ends become breaks as in the text layer, so that words of adjacent lines stay apart.
-      return items
-        .map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : ""))
-        .join("");
-    }),
-  );
-}
-
-async function pageLocator(proxy: PDFDocumentProxy): Promise<(passage: string) => number | null> {
-  const starts: number[] = [];
-  let text = "";
-
-  for (const page of await extractPages(proxy)) {
-    starts.push(text.length);
-    text += `${page}\n`;
-  }
-
-  const locate = passageLocator(text);
-
-  return (passage) => {
-    const found = locate(passage);
-    return found && starts.findLastIndex((start) => start <= found[0]) + 1;
-  };
-}
-
-const loadPdf = viewerLoader(
-  async (blob): Promise<Pdf> => {
-    const proxy = await getDocument({ data: new Uint8Array(await blob.arrayBuffer()) }).promise;
-    // The text of all pages is extracted once on the first search.
-    let locate: Promise<(passage: string) => number | null> | undefined;
-
-    return {
-      proxy,
-      pageOf: (passage) =>
-        (locate ??= pageLocator(proxy)).then((pageOf) => pageOf(passage)).catch(() => null),
-    };
-  },
-  ({ proxy }) => void proxy.loadingTask.destroy(),
-);
-
-export default function PdfViewer({ file, passages, focus, onSelect }: ViewerProps) {
-  const pdf = useResource(file, loadPdf);
-
-  return pdf ? (
-    <PdfPages pdf={pdf} passages={passages} focus={focus} onSelect={onSelect} />
-  ) : (
-    <ViewerLoading />
-  );
-}
+import { pageLocator, spanLocation } from "@/lib/viewer";
 
 /**
  * Call `paint` for each of `pages` now and again whenever pdf.js renders one of them,
@@ -104,14 +42,13 @@ function onTextLayers(
   pages.forEach(repaint);
 }
 
-function PdfPages({
-  pdf,
-  passages,
-  focus,
-  onSelect,
-}: Pick<ViewerProps, "passages" | "focus" | "onSelect"> & { pdf: Pdf }) {
+/** Opens the PDF for as long as it is shown, its passages are located in the derived page text. */
+export default function PdfViewer({ file, passages, focus, onSelect }: ViewerProps) {
+  const { blob, derived } = file;
   const ref = useRef<HTMLDivElement>(null);
   const [viewer, setViewer] = useState<PDFViewer>();
+  const [error, setError] = useState<unknown>();
+  const locate = derived?.kind === "pages" ? pageLocator(derived.pages) : undefined;
 
   useEffect(() => {
     const container = ref.current;
@@ -137,6 +74,7 @@ function PdfPages({
       viewer.currentScaleValue = "page-width";
     };
     const observer = new ResizeObserver(fit);
+    const loading = openPdf(blob);
 
     eventBus.on(
       "pagesinit",
@@ -146,10 +84,21 @@ function PdfPages({
       },
       { signal },
     );
-    observer.observe(container);
     linkService.setViewer(viewer);
-    linkService.setDocument(pdf.proxy);
-    viewer.setDocument(pdf.proxy);
+    loading.then(
+      (pdf) => {
+        if (signal.aborted) {
+          return;
+        }
+
+        observer.observe(container);
+        linkService.setDocument(pdf);
+        viewer.setDocument(pdf);
+      },
+      (error: unknown) => {
+        if (!signal.aborted) setError(error);
+      },
+    );
 
     return () => {
       controller.abort();
@@ -157,81 +106,79 @@ function PdfPages({
       viewer.setDocument(null);
       linkService.setDocument(null);
       setViewer(undefined);
+      void loading.then(
+        (pdf) => pdf.loadingTask.destroy(),
+        () => undefined,
+      );
     };
-  }, [pdf]);
+  }, [blob]);
 
   useEffect(() => {
-    if (!viewer) {
+    if (!viewer || !locate) {
       return;
     }
 
     const controller = new AbortController();
     const painted = new Map<number, GradedRange[]>();
+    const byPage = new Map<number, ViewerPassage[]>();
     let clear: (() => void) | undefined;
 
-    void Promise.all(passages.map((passage) => pdf.pageOf(passage.text))).then((pages) => {
-      const byPage = new Map<number, ViewerPassage[]>();
+    for (const passage of passages) {
+      const page = locate(passage)?.page;
+      if (page) byPage.set(page, [...(byPage.get(page) ?? []), passage]);
+    }
 
-      passages.forEach((passage, i) => {
-        const page = pages[i];
-        if (page) byPage.set(page, [...(byPage.get(page) ?? []), passage]);
-      });
-
-      if (!controller.signal.aborted) {
-        onTextLayers(viewer, controller.signal, new Set(byPage.keys()), (page, layer) => {
-          painted.set(page, passageRanges(layer, byPage.get(page) ?? []));
-          clear = paintGrades([...painted.values()].flat());
-        });
-      }
+    onTextLayers(viewer, controller.signal, new Set(byPage.keys()), (page, layer) => {
+      painted.set(page, passageRanges(textSearch(layer), byPage.get(page) ?? []));
+      clear = paintGrades([...painted.values()].flat());
     });
 
     return () => {
       controller.abort();
       clear?.();
     };
-  }, [viewer, pdf, passages]);
+  }, [viewer, locate, passages]);
 
   useEffect(() => {
-    if (!viewer || !focus) {
+    const page = focus && locate?.(focus)?.page;
+
+    if (!viewer || !focus || !page) {
       return;
     }
 
     const controller = new AbortController();
     let clear: (() => void) | undefined;
 
-    void pdf.pageOf(focus.text).then((page) => {
-      if (controller.signal.aborted || !page) {
-        return;
-      }
+    viewer.scrollPageIntoView({ pageNumber: page });
+    onTextLayers(viewer, controller.signal, new Set([page]), (_, layer) => {
+      const range = textSearch(layer)(focus);
 
-      viewer.scrollPageIntoView({ pageNumber: page });
-      onTextLayers(viewer, controller.signal, new Set([page]), (_, layer) => {
-        const range = findTextRange(layer, focus.text);
-
-        // Scroll to the passage once, repaints follow when the page is rendered again.
-        if (range) clear = focusRange(range, !clear);
-      });
+      // Scroll to the passage once, repaints follow when the page is rendered again.
+      if (range) clear = focusRange(range, !clear);
     });
 
     return () => {
       controller.abort();
       clear?.();
     };
-  }, [viewer, pdf, focus]);
+  }, [viewer, locate, focus]);
 
   const handlers = selectionHandlers((selection) => {
     onSelect(
       selection && {
         text: selection.text.replace(/\s+/g, (space) => (space.includes("\n") ? "\n" : " ")),
-        location: formatSpan({
-          unit: "page",
-          from: closestData(selection.range.startContainer, "page-number"),
-          to: closestData(selection.range.endContainer, "page-number"),
-        }),
-        anchor: rangeAnchor(selection.range, selection.element),
+        location: spanLocation(
+          "page",
+          closestData(selection.range.startContainer, "page-number"),
+          closestData(selection.range.endContainer, "page-number"),
+        ),
       },
     );
   });
+
+  if (error) {
+    throw error;
+  }
 
   // pdf.js requires an absolutely positioned scroll container.
   return (

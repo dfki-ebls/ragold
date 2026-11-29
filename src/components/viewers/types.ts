@@ -1,21 +1,13 @@
-import type { ViewerSelection } from "@/lib/selection";
-import type { Passage, PassageGrade } from "@/lib/types";
-import { cached } from "@/lib/utils";
+import { type ComponentType, lazy, useEffect, useState } from "react";
+import type { Derived } from "@/lib/db";
+import type { ViewerPassage, ViewerSelection } from "@/lib/selection";
+import type { ViewerKind } from "@/lib/viewer";
 
-export interface ViewerFile {
+/** Stored file with its derived words, which are missing until their extraction finished. */
+interface ViewerFile {
   blob: Blob;
-  /** Content hash that keys the caches of the viewers. */
-  sha256: string;
+  derived?: Derived;
 }
-
-export type ViewerPassage = Pick<Passage, "text" | "location" | "grade">;
-
-/** Element counterparts of the `ragold-<grade>` text highlights. */
-export const GRADE_BACKGROUNDS: Record<PassageGrade, string> = {
-  needed: "bg-grade-needed",
-  helpful: "bg-grade-helpful",
-  misleading: "bg-grade-misleading",
-};
 
 export interface ViewerProps {
   file: ViewerFile;
@@ -27,18 +19,44 @@ export interface ViewerProps {
   onSelect: (selection: ViewerSelection | null) => void;
 }
 
-/** Files whose parsed content each viewer keeps, so that reopening a document is instant. */
-const CACHE_SIZE = 3;
+type Converted<T> = { blob: Blob } & ({ value: T } | { error: unknown });
 
-/** Loader of parsed file content, cached for the most recently viewed files. */
-export function viewerLoader<T>(
-  load: (blob: Blob) => Promise<T>,
-  dispose?: (value: T) => void,
-): (file: ViewerFile) => Promise<T> {
-  return cached(
-    (file: ViewerFile) => load(file.blob),
-    (file) => file.sha256,
-    CACHE_SIZE,
-    dispose,
-  );
+/** Content that `convert` makes of a file while it is shown, undefined until it is ready, thrown if it fails. */
+export function useConverted<T>(
+  convert: (blob: Blob, name: string) => Promise<T>,
+  blob: Blob,
+  name: string,
+): T | undefined {
+  const [converted, setConverted] = useState<Converted<T>>();
+
+  useEffect(() => {
+    let current = true;
+    convert(blob, name).then(
+      (value) => current && setConverted({ blob, value }),
+      (error: unknown) => current && setConverted({ blob, error }),
+    );
+
+    return () => {
+      current = false;
+    };
+  }, [convert, blob, name]);
+
+  if (converted?.blob !== blob) {
+    return undefined;
+  }
+
+  if ("error" in converted) {
+    throw converted.error;
+  }
+
+  return converted.value;
 }
+
+/** Viewer of each kind, whose module is loaded on first render. */
+export const VIEWERS: Record<ViewerKind, ComponentType<ViewerProps>> = {
+  pdf: lazy(() => import("@/components/viewers/PdfViewer")),
+  html: lazy(() => import("@/components/viewers/HtmlViewer")),
+  text: lazy(() => import("@/components/viewers/TextViewer")),
+  image: lazy(() => import("@/components/viewers/ImageViewer")),
+  other: lazy(() => import("@/components/viewers/FileViewer")),
+};

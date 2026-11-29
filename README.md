@@ -6,21 +6,20 @@ Question types follow [CRAG](https://doi.org/10.52202/079017-0335) and answerabi
 
 ## Features
 
-- Create and manage annotations with queries, responses, key facts, and passages graded as needed, helpful, or misleading.
+- Create and manage annotations with queries, responses, key facts, and passages graded as needed, helpful, irrelevant, or misleading.
 - Classify questions by CRAG type and MTRAG answerability with plain-language options, and get soft hints for inconsistent passages.
 - Add passages by selecting text in the built-in document viewer, which records the location automatically:
-  page for PDF, nearest heading for DOCX, cell range for XLSX, and line numbers for text files.
-  Images and other file types can be opened externally, with manual entry as a fallback for any file.
+  page for PDF, nearest heading for DOCX, sheet for XLSX, and line numbers for text files.
+  Images are previewed and other file types can be opened externally, with manual entry as a fallback for any file.
   All passages of a document are highlighted by grade and listed next to it for regrading, and passages transferred without a location are searched for by their text.
-  Passages whose file is not available can be added without a document.
-  Parsed documents are cached, so reopening the viewer is instant.
+  The words of PDF, DOCX, and XLSX files are extracted once when they are stored, so that match badges need not parse them, while the viewer renders the original file.
 - Mark key facts by selecting them in the ideal answer, with key facts that no longer match an edited answer flagged for review.
-- Upload source documents (any file type, max 50 MB each) with drag-and-drop and bulk upload support, and add optional notes.
+- Upload source documents (any file type, max 50 MB each) with drag-and-drop and bulk upload support, or add references without a file, such as printed sources or web pages, with a name and an optional link.
   Identical files are detected by their SHA-256 hash and stored only once.
   Deleting a document also removes the passages that refer to it after a confirmation.
-- Export annotation datasets as zip archives and merge such archives into the current project.
+- Export annotation datasets as zip archives and import such archives into the current project, keeping their ids.
 - Receive archives from other apps such as hivegent through a browser-only transfer.
-- Annotation metadata is stored in localStorage (synced across tabs), document files in IndexedDB.
+- All data is stored in IndexedDB and synced across tabs, where concurrent edits of the same record keep the last save.
 - Available in English and German.
 
 ## Environment Variables
@@ -37,43 +36,47 @@ Annotation datasets are exported as zip archives with the following structure:
 ragold-<timestamp>.zip
 ├── annotations.json
 └── files/
-    └── <documentId>/
-        └── <name>
+    └── <sha256>
 ```
 
-The `annotations.json` file follows schema version 3, whose JSON Schema is committed as [`schema.json`](schema.json) (regenerate it with `npm run schema`):
+The `annotations.json` file follows format version 4, whose JSON Schema is committed as [`schema.json`](schema.json) (regenerate it with `npm run schema`):
 
 ```json
 {
-  "version": 3,
-  "author": "",
-  "project": "",
-  "notes": "",
+  "version": 4,
+  "author": "Ann",
+  "project": "Handbook",
   "language": "en",
   "createdAt": "2026-01-01T00:00:00.000Z",
   "updatedAt": "2026-01-01T00:00:00.000Z",
   "annotations": {
     "<annotationId>": {
-      "query": "",
+      "query": "When was the plant opened?",
+      "response": "The plant was opened in 1998.",
       "questionType": "simple",
       "answerability": "answerable",
       "passages": [
-        { "documentId": "<documentId>", "text": "", "location": null, "grade": "needed" }
+        {
+          "documentId": "<documentId>",
+          "text": "Opened in 1998, the plant ...",
+          "grade": "needed",
+          "location": { "type": "page", "from": 4, "to": 4 }
+        }
       ],
-      "response": "",
-      "keyFacts": [{ "text": "", "importance": "must" }],
-      "origin": null,
-      "notes": "",
+      "keyFacts": [{ "text": "1998", "importance": "must" }],
+      "origin": {
+        "name": "hivegent",
+        "version": "1.0.0",
+        "url": "https://hivegent.example/chat/1#message-2"
+      },
       "createdAt": "2026-01-01T00:00:00.000Z",
       "updatedAt": "2026-01-01T00:00:00.000Z"
     }
   },
   "documents": {
     "<documentId>": {
-      "name": "",
-      "size": 0,
-      "sha256": "<lowercase hex>",
-      "notes": "",
+      "name": "Annual report",
+      "file": { "name": "report.pdf", "size": 1024, "sha256": "<lowercase hex>" },
       "createdAt": "2026-01-01T00:00:00.000Z",
       "updatedAt": "2026-01-01T00:00:00.000Z"
     }
@@ -81,32 +84,37 @@ The `annotations.json` file follows schema version 3, whose JSON Schema is commi
 }
 ```
 
-- Required texts such as `author`, `project`, `query`, `response`, and `name` are trimmed and must not be empty.
-- `notes` are free text and default to an empty string.
-- References (`documentId`, `location`, `origin`) are null when absent, never empty, and may be omitted.
-- `questionType` is one of the CRAG types `simple`, `simple_w_condition`, `comparison`, `aggregation`, `set`, `multi-hop`, `post-processing`, `false_premise`.
-- `answerability` is `answerable`, `partial`, or `unanswerable` (MTRAG without the conversational class).
-  Like `questionType` and `grade`, it has no default and must be chosen explicitly.
-- `grade` of a passage is `needed`, `helpful`, or `misleading`.
-- `location` of a passage is language-neutral: `page=4` or `page=4-5` for PDF, `line=10` or `line=10-12` for text files, an A1 range such as `Sheet1!B2:D5` for XLSX, and the nearest heading for DOCX.
-  Locations entered by hand are free text, and name the source of passages without a document.
-- `documentId` of a passage is null if its file is not available.
-- Every key fact must be a verbatim excerpt of `response`, and its `importance` is `must` or `nice`.
-- `origin` links to the source conversation and is null for manual annotations.
+- Objects are strict, absent values are omitted rather than null or empty, and reading and writing use the same schema.
+- Texts and record ids are trimmed when read and must not be blank, timestamps are UTC ISO 8601 with any precision, written with milliseconds.
+  RAGold creates UUIDv7 ids and keeps the ids of imported records.
+- Every object may carry `metadata`, free JSON of other tools that RAGold keeps but ignores.
+- `language` is the optional BCP 47 tag of the content, which is not validated, `notes` are optional everywhere.
+- `questionType` is one of the CRAG types `simple`, `simple_w_condition`, `comparison`, `aggregation`, `set`, `multi-hop`, `post-processing`, `false_premise`, and `answerability` is `answerable`, `partial`, or `unanswerable` (MTRAG without the conversational class).
+- `grade` is `needed`, `helpful`, `irrelevant`, or `misleading`, which maps to graded qrels as 2, 1, 0, and 0, misleading marking a distractor for robustness evaluations.
+- `location` is `{ type: "page" | "line", from, to }` with one-based bounds, or `{ type: "heading", text }`, which also names the sheet of a workbook.
+- Key facts are verbatim, case-sensitive excerpts of `response`, unique by text, with `importance` `must` or `nice`.
+- Annotations and documents may have an `origin`, the producing system with its `name`, an optional `version`, and an optional `url` of the exact source, such as a message.
+  Records created in RAGold have none, and edits in RAGold keep it.
+- A document has a display `name`, an optional HTTP(S) `url`, and an optional `file` with the hex SHA-256 of its content, lowercased when read.
+  Several documents may have the same file, which the archive holds once as `files/<sha256>`.
+  A document without file is a reference whose passages are entered by hand.
+  A document keeps its file once it has one, so a new version of a file is a new document.
+- Every passage `documentId` refers to a document of the dataset.
 
-Importing an archive merges it into the current project.
-All documents must be present with a matching `sha256`, and every passage `documentId` that is not null must refer to one of them.
-Documents whose content already exists are reused, all other annotations and documents receive fresh ids.
-The author, project, and notes of the archive only fill fields that are still empty, its language is never adopted.
-An archive with a single annotation opens it in the form.
+Importing an archive verifies every file against its size and hash and writes everything in one transaction or nothing.
+An archive picked by the user has no total size limit, so every export imports again.
+An imported record replaces the local one with the same id unless that was updated later, so a record edited here since its last import is kept.
+An imported document with another file than the local one with its id is left out and reported.
+The author, project, language, notes, and metadata of the archive only fill fields that are still empty.
+Archives of other versions are rejected.
 
-The project is stored in the browser and validated against the same schema when loaded.
-Stored data that fails validation is left untouched, and RAGold shows the errors with an export of the raw data and its files instead of the app.
+Records are stored in the browser in the same shape, validated when written, and checked once on startup.
+Invalid records are moved aside and listed with an export of the raw data, concurrent edits in several tabs keep the last save.
 
 ## Passage Matching
 
-Passages are either selected in RAGold from the rendered original (PDF text layer, DOCX as HTML, XLSX cells as tab-separated values, plain text) or transferred as plain text derived from a converted document, so reading order, line breaks, hyphenation, and table layout may differ from the original.
-Both sides are therefore normalized before comparison (`normalizePassage` in [`src/lib/match.ts`](src/lib/match.ts)):
+Passages are either selected in RAGold from the rendered original (PDF text layer, DOCX and XLSX as HTML, plain text) or transferred as plain text derived from a converted document, so reading order, line breaks, hyphenation, and table layout may differ from the original.
+Both sides are normalized before comparison (`normalizePassage` in [`src/lib/match.ts`](src/lib/match.ts)):
 
 1. Apply Unicode NFKC and convert to lower case.
 2. Join words hyphenated across line breaks, a hyphen followed by whitespace that contains a newline.
@@ -120,6 +128,7 @@ Evaluators should apply the same rule, which mirrors the approximate provenance 
 ## Transfer
 
 Other apps can send an archive without a file download.
-They open RAGold with `window.open("<ragold>/#import")`, wait for the message `{ type: "ragold:ready" }`, and post `{ type: "ragold:import", zip }` with the archive as a `Blob`.
+They open RAGold with `window.open("<ragold>/#import")`, wait for `{ type: "ragold:ready", versions: [4] }`, and post `{ type: "ragold:import", zip }` with the archive as a `Blob` of at most 1 GB, packed and unpacked.
 After the user confirms the import, RAGold answers with `{ type: "ragold:result", ok: true, count }` or `{ type: "ragold:result", ok: false, error }`.
-Only one import is accepted per page load.
+Malformed messages, invalid archives, and repeated imports are answered with an error, since only one import is accepted per page load.
+The message schemas are defined in [`src/lib/transfer.ts`](src/lib/transfer.ts).

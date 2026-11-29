@@ -1,32 +1,14 @@
 import { type RefObject, type SyntheticEvent, useEffect } from "react";
-import { passageLocator } from "@/lib/match";
-import { type Passage, PASSAGE_GRADES, type PassageGrade } from "@/lib/types";
-
-/** Positioning reference accepted by the `anchor` prop of Base UI positioners. */
-export interface VirtualAnchor {
-  getBoundingClientRect: () => DOMRect;
-  contextElement?: Element;
-}
+import { indexAt, type Match, passageLocator, type Span } from "@/lib/match";
+import { type Location, type Passage, PASSAGE_GRADES, type PassageGrade } from "@/lib/schema";
 
 /** Content picked in a document viewer, ready to become a passage. */
 export interface ViewerSelection {
   text: string;
-  location: string | null;
-  anchor: VirtualAnchor;
+  location?: Location;
 }
 
-/** Anchor at the last line of a range, so the popup appears where the selection ends. */
-export function rangeAnchor(range: Range, contextElement?: Element): VirtualAnchor {
-  return {
-    getBoundingClientRect: () => {
-      const rects = range.getClientRects();
-      return rects.length > 0 ? rects[rects.length - 1] : range.getBoundingClientRect();
-    },
-    contextElement,
-  };
-}
-
-export interface TextSelection {
+interface TextSelection {
   range: Range;
   text: string;
   /** The element the handlers are spread on. */
@@ -35,26 +17,43 @@ export interface TextSelection {
 
 /**
  * Event handlers reporting the non-empty selection inside the element they are spread on,
- * or null once it is gone.
+ * or null once it is gone. A pointer selection is reported on release, also outside the element.
  */
 export function selectionHandlers(onSelect: (selection: TextSelection | null) => void) {
-  const handle = (event: SyntheticEvent<HTMLElement>) => {
+  const handle = (element: HTMLElement) => {
     const selection = window.getSelection();
     const range = selection && selection.rangeCount > 0 ? selection.getRangeAt(0) : null;
     const text = selection?.toString().trim() ?? "";
-    const element = event.currentTarget;
     const inside = range && !range.collapsed && element.contains(range.commonAncestorContainer);
 
     onSelect(inside && text ? { range: range.cloneRange(), text, element } : null);
   };
 
-  return { onPointerUp: handle, onKeyUp: handle };
+  return {
+    onPointerDown: (event: SyntheticEvent<HTMLElement>) => {
+      const element = event.currentTarget;
+      const controller = new AbortController();
+      const options = { signal: controller.signal };
+
+      window.addEventListener(
+        "pointerup",
+        () => {
+          controller.abort();
+          handle(element);
+        },
+        options,
+      );
+      window.addEventListener("pointercancel", () => controller.abort(), options);
+    },
+    onKeyUp: (event: SyntheticEvent<HTMLElement>) => handle(event.currentTarget),
+  };
 }
 
-/** Numeric `data-<name>` attribute of the closest element around `node`, 0 if there is none. */
-export function closestData(node: Node, name: string): number {
+/** Numeric `data-<name>` attribute of the closest element around `node`, undefined if there is none. */
+export function closestData(node: Node, name: string): number | undefined {
   const element = node instanceof Element ? node : node.parentElement;
-  return Number(element?.closest(`[data-${name}]`)?.getAttribute(`data-${name}`) ?? 0);
+  const value = element?.closest(`[data-${name}]`)?.getAttribute(`data-${name}`);
+  return value ? Number(value) : undefined;
 }
 
 export function clearSelection(): void {
@@ -78,8 +77,17 @@ const BREAKS = new Set([
   "H6",
 ]);
 
-/** Search for each of `passages` in the text of `root` with `passageLocator`. */
-export function findTextRanges(root: Node, passages: readonly string[]): (Range | null)[] {
+/** Where the search for a passage starts in the text of a viewer, such as the span of its heading. */
+type SearchHint = (text: string, location: Location | undefined) => Span | undefined;
+
+/** Passage as searched in a document. */
+export type SearchedPassage = Pick<Passage, "text" | "location">;
+
+/** Passage as highlighted in a viewer. */
+export type ViewerPassage = Pick<Passage, "text" | "location" | "grade">;
+
+/** Text of the nodes in `root`, where elements such as table cells separate words. */
+export function walkText(root: Node): { text: string; nodes: Text[]; starts: number[] } {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   const nodes: Text[] = [];
   const starts: number[] = [];
@@ -95,31 +103,45 @@ export function findTextRanges(root: Node, passages: readonly string[]): (Range 
     }
   }
 
+  return { text, nodes, starts };
+}
+
+/** Search for passages in `text` with `passageLocator`, starting at the span that `hint` gives for their location. */
+export function hintedLocator(
+  text: string,
+  hint?: SearchHint,
+): (passage: SearchedPassage) => Match | null {
+  const locate = passageLocator(text);
+  return (passage) => locate(passage.text, hint?.(text, passage.location));
+}
+
+/** Range of a passage in a text, null if it is not found. */
+type TextSearch = (passage: SearchedPassage) => Range | null;
+
+/** Search for passages in the text of `root`, starting at the `hint`. */
+export function textSearch(root: Node, hint?: SearchHint): TextSearch {
+  const { text, nodes, starts } = walkText(root);
+  const locate = hintedLocator(text, hint);
+
   // An end offset belongs to the node it ends, not to the one starting there.
-  const locate = (offset: number, end = false) => {
-    const index = starts.findLastIndex((start) => (end ? start < offset : start <= offset));
+  const point = (offset: number, end: boolean) => {
+    const index = indexAt(starts, end ? offset - 1 : offset);
     return [nodes[index], offset - starts[index]] as const;
   };
-  const locatePassage = passageLocator(text);
 
-  return passages.map((passage) => {
-    const found = locatePassage(passage);
+  return (passage) => {
+    const found = locate(passage);
 
     if (!found) {
       return null;
     }
 
     const range = document.createRange();
-    range.setStart(...locate(found[0]));
-    range.setEnd(...locate(found[1], true));
+    range.setStart(...point(found.start, false));
+    range.setEnd(...point(found.end, true));
 
     return range;
-  });
-}
-
-/** Search for `passage` in the text of `root`, see `findTextRanges`. */
-export function findTextRange(root: Node, passage: string): Range | null {
-  return findTextRanges(root, [passage])[0];
+  };
 }
 
 /**
@@ -143,15 +165,15 @@ export interface GradedRange {
   range: Range;
 }
 
-/** Ranges of the passages found in the text of `root`. */
+/** Ranges of the passages found by `search`. */
 export function passageRanges(
-  root: Node,
-  passages: readonly Pick<Passage, "text" | "grade">[],
+  search: TextSearch,
+  passages: readonly ViewerPassage[],
 ): GradedRange[] {
-  return findTextRanges(
-    root,
-    passages.map((passage) => passage.text),
-  ).flatMap((range, i) => (range ? [{ grade: passages[i].grade, range }] : []));
+  return passages.flatMap((passage) => {
+    const range = search(passage);
+    return range ? [{ grade: passage.grade, range }] : [];
+  });
 }
 
 /** Paint ranges with the `ragold-<grade>` highlights, returns a cleanup function. */
@@ -177,24 +199,28 @@ export function focusRange(range: Range, scroll = true): () => void {
 }
 
 /**
- * Highlight `passages` by grade and scroll to `focus` inside `ref` once `content` is rendered,
- * the highlights are painted again when it changes.
+ * Highlight `passages` by grade inside `ref` once `content` is rendered, painted again when it changes,
+ * and scroll to `focus` once it is rendered.
  */
 export function useTextHighlights(
   ref: RefObject<HTMLElement | null>,
   content: unknown,
-  passages: readonly Pick<Passage, "text" | "grade">[],
-  focus: Pick<Passage, "text"> | undefined,
+  passages: readonly ViewerPassage[],
+  focus: SearchedPassage | undefined,
+  hint?: SearchHint,
 ): void {
   const ready = content !== undefined;
 
   useEffect(() => {
     const root = ref.current;
-    return content !== undefined && root ? paintGrades(passageRanges(root, passages)) : undefined;
-  }, [ref, content, passages]);
+    return content !== undefined && root
+      ? paintGrades(passageRanges(textSearch(root, hint), passages))
+      : undefined;
+  }, [ref, content, passages, hint]);
 
   useEffect(() => {
-    const range = ready && focus && ref.current ? findTextRange(ref.current, focus.text) : null;
+    const root = ref.current;
+    const range = ready && focus && root ? textSearch(root, hint)(focus) : null;
     return range ? focusRange(range) : undefined;
-  }, [ref, ready, focus]);
+  }, [ref, ready, focus, hint]);
 }

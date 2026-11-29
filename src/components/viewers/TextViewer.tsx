@@ -1,46 +1,41 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import { type ViewerProps, viewerLoader } from "@/components/viewers/types";
+import { useConverted, type ViewerProps } from "@/components/viewers/types";
 import { ViewerLoading } from "@/components/viewers/ViewerLoading";
-import { type PassageLocator, passageLocator } from "@/lib/match";
-import { closestData, rangeAnchor, selectionHandlers, useTextHighlights } from "@/lib/selection";
-import { useResource } from "@/lib/useResource";
-import { decodeText, formatSpan, lineAt } from "@/lib/viewer";
+import { indexAt } from "@/lib/match";
+import type { Location } from "@/lib/schema";
+import { closestData, selectionHandlers, useTextHighlights } from "@/lib/selection";
+import { decodeText, lineLocator, lineStarts, partSpan, spanLocation } from "@/lib/viewer";
 
 /** Lines rendered at once, more are added on request to keep the DOM small. */
 const LINES_STEP = 2000;
 
-const loadText = viewerLoader(async (blob) => decodeText(await blob.arrayBuffer()));
-
-export default function TextViewer(props: ViewerProps) {
-  const text = useResource(props.file, loadText);
-
-  if (text === undefined) {
-    return <ViewerLoading />;
-  }
-
-  // Built here rather than in the content, where locating the focus would rebuild the index on each focus.
-  return <TextContent text={text} locate={passageLocator(text)} {...props} />;
+/** Span of the lines of a location in the rendered text, where each line element starts with a break. */
+function lineHint(text: string, location: Location | undefined) {
+  return partSpan("line", location, lineStarts(text).slice(1), text.length);
 }
 
-function TextContent({
-  text,
-  locate,
-  passages,
-  focus,
-  onSelect,
-}: ViewerProps & { text: string; locate: PassageLocator }) {
+/** Text files, decoded while they are shown. */
+export default function TextViewer(props: ViewerProps) {
+  const text = useConverted(decodeText, props.file.blob, props.name);
+  return text === undefined ? <ViewerLoading /> : <TextContent text={text} {...props} />;
+}
+
+function TextContent({ text, passages, focus, onSelect }: ViewerProps & { text: string }) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
+  const { starts, locate } = lineLocator(text);
   // The focus is located in the full text, so that its lines are rendered before they are highlighted.
-  const found = focus && locate(focus.text);
-  const focusEnd = found ? lineAt(text, found[1] - 1) : 0;
+  const found = focus && locate(focus);
+  const focusEnd = found ? indexAt(starts, found.end - 1) + 1 : 0;
   const [requested, setRequested] = useState(LINES_STEP);
   const limit = Math.max(requested, focusEnd + LINES_STEP);
-  useTextHighlights(ref, limit, passages, focus);
+  // Painted again when more lines are rendered.
+  useTextHighlights(ref, limit, passages, focus, lineHint);
+
   // Split after the hooks, so that the compiler caches the lines together with the markup.
-  const lines = text.split(/\r?\n/);
+  const lines = text.split("\n");
 
   const handlers = selectionHandlers((selection) => {
     if (!selection) {
@@ -53,15 +48,11 @@ function TextContent({
     let to = closestData(range.endContainer, "line");
 
     // A selection ending at the start of a line does not include that line.
-    if (to > from && range.endOffset === 0) {
+    if (from && to && to > from && range.endOffset === 0) {
       to--;
     }
 
-    onSelect({
-      text: selection.text,
-      location: formatSpan({ unit: "line", from, to }),
-      anchor: rangeAnchor(range, selection.element),
-    });
+    onSelect({ text: selection.text, location: spanLocation("line", from, to) });
   });
 
   return (
