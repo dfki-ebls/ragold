@@ -1,4 +1,4 @@
-import { Check, FileText, Link, MapPin, ScanSearch, Trash2, TriangleAlert } from "lucide-react";
+import { FileText, Link, MapPin, ScanSearch, Trash2, TriangleAlert } from "lucide-react";
 import type { TFunction } from "i18next";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -8,11 +8,11 @@ import { IconButton } from "@/components/IconButton";
 import { LocationEditor, useLocationDraft } from "@/components/LocationEditor";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useMatchQualities } from "@/components/viewers/quality";
+import { useAbsences } from "@/components/viewers/absence";
 import { type LocationDraft, locationDraft, withLocation } from "@/lib/location";
-import type { MatchQuality } from "@/lib/match";
 import type { Document, Location, Passage, PassageGrade } from "@/lib/schema";
 import { useDocuments } from "@/lib/store";
+import type { Absence } from "@/lib/viewer";
 import { cn } from "cn";
 
 /** Translated location, such as `pages 4-5`. */
@@ -48,22 +48,17 @@ const GRADE_STYLES: Record<PassageGrade, string> = {
   misleading: "border-l-grade-misleading",
 };
 
-const QUALITY_BADGES = {
-  exact: { variant: "outline", Icon: Check },
-  fuzzy: { variant: "secondary", Icon: TriangleAlert },
-  none: { variant: "destructive", Icon: TriangleAlert },
-  incomplete: { variant: "secondary", Icon: TriangleAlert },
-} as const satisfies Record<MatchQuality, unknown>;
-
-/** How well the passage was found in the file of its document. */
-function QualityBadge({ quality }: { quality: MatchQuality }) {
+/** Why the passage is not found in the file of its document. */
+function AbsenceBadge({ absence }: { absence: Absence }) {
   const { t } = useTranslation();
-  const { variant, Icon } = QUALITY_BADGES[quality];
 
   return (
-    <Badge variant={variant} title={t(`matchQualities.${quality}.description`)}>
-      <Icon />
-      {t(`matchQualities.${quality}.label`)}
+    <Badge
+      variant={absence === "missing" ? "destructive" : "secondary"}
+      title={t(`absences.${absence}.description`)}
+    >
+      <TriangleAlert />
+      {t(`absences.${absence}.label`)}
     </Badge>
   );
 }
@@ -71,8 +66,8 @@ function QualityBadge({ quality }: { quality: MatchQuality }) {
 interface PassageCardProps {
   passage: Passage;
   document: Document | undefined;
-  /** How well the passage was found in the file of its document, undefined if that is unknown. */
-  quality?: MatchQuality;
+  /** Why the passage is not found in the file of its document, undefined if it is found or that is unknown. */
+  absence?: Absence;
   error?: string;
   /** Editing actions, the card is read-only without them. */
   onChange?: (passage: Passage) => void;
@@ -83,7 +78,7 @@ interface PassageCardProps {
 function PassageCard({
   passage,
   document: doc,
-  quality,
+  absence,
   error,
   onChange,
   onShow,
@@ -113,7 +108,7 @@ function PassageCard({
           <span className="min-w-0 truncate text-xs text-muted-foreground">
             {locationLabel(passage.location, t)}
           </span>
-          {quality && <QualityBadge quality={quality} />}
+          {absence && <AbsenceBadge absence={absence} />}
         </div>
         {onChange ? (
           <GradePicker
@@ -200,7 +195,7 @@ export function PassageList({ passages, shown, onChange, onShow, errorOf }: Pass
   const documents = useDocuments();
   const keys = passageKeys(passages);
   const indices = shown ?? passages.map((_, i) => i);
-  const qualities = useMatchQualities(
+  const absences = useAbsences(
     indices.map((i) => passages[i]),
     documents,
   );
@@ -216,7 +211,7 @@ export function PassageList({ passages, shown, onChange, onShow, errorOf }: Pass
           key={keys[i]}
           passage={passages[i]}
           document={documents[passages[i].documentId]}
-          quality={qualities[j]}
+          absence={absences[j]}
           error={errorOf?.(i)}
           onChange={onChange && ((passage) => onChange(passages.with(i, passage)))}
           onShow={onShow && (() => onShow(passages[i]))}

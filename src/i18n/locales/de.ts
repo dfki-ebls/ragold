@@ -248,16 +248,8 @@ export const de: TranslationKeys = {
     staleKeyFact:
       "Kommt in der Antwort nicht mehr vor. Markieren Sie sie in der Antwort neu und entfernen Sie diese.",
   },
-  matchQualities: {
-    exact: {
-      label: "Gefunden",
-      description: "Die Passage steht genau so im Dokument.",
-    },
-    fuzzy: {
-      label: "Ähnlich",
-      description: "Im Dokument wurde nur ein ähnlicher Text gefunden. Prüfen Sie die Passage.",
-    },
-    none: {
+  absences: {
+    missing: {
       label: "Nicht gefunden",
       description: "Die Passage steht nicht im Dokument. Prüfen Sie die Passage.",
     },

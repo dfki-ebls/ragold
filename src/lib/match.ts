@@ -5,19 +5,12 @@ const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const HYPHEN_BREAK = /[-­‐][^\S\n]*\n\s*/y;
 const WORD = /[\p{L}\p{M}\p{N}]/u;
 
-/**
- * How well a passage was found: exactly as whole words, approximately, not at all,
- * or not in the searched part of a partially searched file.
- */
-export type MatchQuality = "exact" | "fuzzy" | "none" | "incomplete";
-
 /** `[start, end)` offsets into a text. */
 export type Span = readonly [number, number];
 
 export interface Match {
   start: number;
   end: number;
-  quality: Exclude<MatchQuality, "none" | "incomplete">;
 }
 
 interface Normalized {
@@ -192,10 +185,10 @@ function indexOf(haystack: string): Index {
 type PassageLocator = (passage: string, near?: Span) => Match | null;
 
 /**
- * Locator of passages in `haystack`, returning `[start, end)` offsets into `haystack` with the quality.
- * Exact matches are normalized containment on word boundaries, the one closest to `near` wins.
+ * Locator of passages in `haystack`, returning `[start, end)` offsets into `haystack`.
+ * Normalized containment on word boundaries comes first, the one closest to `near` wins.
  * Otherwise, containment within words and then the window of about the passage's length whose tokens
- * cover at least `MATCH_THRESHOLD` of the passage tokens in order are fuzzy matches,
+ * cover at least `MATCH_THRESHOLD` of the passage tokens in order match,
  * searched in `near` first and then everywhere.
  * The haystack is indexed once on the first search, so reuse the locator for several passages.
  */
@@ -240,7 +233,7 @@ export function passageLocator(haystack: string): PassageLocator {
       }
 
       const [start, end] = span(best.start, best.start + needle.length);
-      return { start, end, quality: bounded ? "exact" : "fuzzy" };
+      return { start, end };
     };
 
     /** Window of tokens within `[from, to)` above the threshold. */
@@ -270,7 +263,7 @@ export function passageLocator(haystack: string): PassageLocator {
       const first = last + 1 - backward.indexOf(matched);
       const [matchStart, matchEnd] = span(offsets[start + first], offsets[start + last + 1] - 1);
 
-      return { start: matchStart, end: matchEnd, quality: "fuzzy" };
+      return { start: matchStart, end: matchEnd };
     };
 
     return (

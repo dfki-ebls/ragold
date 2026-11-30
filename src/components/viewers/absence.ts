@@ -1,8 +1,14 @@
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
-import type { MatchQuality } from "@/lib/match";
 import type { Document, Passage } from "@/lib/schema";
-import { contentMatcher, decodeText, fileParser, parsedId, type Parser } from "@/lib/viewer";
+import {
+  type Absence,
+  absenceMatcher,
+  decodeText,
+  fileParser,
+  parsedId,
+  type Parser,
+} from "@/lib/viewer";
 
 /** Content of a file as read by its parser. */
 interface Parsed {
@@ -12,13 +18,13 @@ interface Parsed {
 }
 
 /**
- * Quality of the match of each passage in the file of its document, undefined if unknown.
- * Each content is matched against once per parser and set of files, text files are decoded for it.
+ * Absence of each passage from the file of its document, undefined if it is found or that is unknown.
+ * Each content is searched once per parser and set of files, text files are decoded for it.
  */
-export function useMatchQualities(
+export function useAbsences(
   passages: readonly Passage[],
   documents: Record<string, Document>,
-): (MatchQuality | undefined)[] {
+): (Absence | undefined)[] {
   const parsedOf = (passage: Passage): Parsed | undefined => {
     const file = documents[passage.documentId]?.file;
     const parser = file && fileParser(file.name);
@@ -47,7 +53,7 @@ export function useMatchQualities(
         parsed.map(async ({ id }, i) => {
           const content = contents[i];
           const text = content instanceof Blob ? await decodeText(content) : content;
-          return [id, text === undefined ? undefined : contentMatcher(text)] as const;
+          return [id, text === undefined ? undefined : absenceMatcher(text)] as const;
         }),
       ),
     );

@@ -1,5 +1,5 @@
 import type { Derived, ExtractedParser, Section } from "@/lib/db";
-import { indexAt, type Match, type MatchQuality, type Span } from "@/lib/match";
+import { indexAt, type Match, type Span } from "@/lib/match";
 import type { Location } from "@/lib/schema";
 import { hintedLocator, type SearchedPassage } from "@/lib/selection";
 
@@ -113,12 +113,12 @@ export function spanLocation(
   return from && to ? { type, from: Math.min(from, to), to: Math.max(from, to) } : undefined;
 }
 
-type Locate = (passage: SearchedPassage) => Pick<Match, "quality"> | null;
+type Locate = (passage: SearchedPassage) => Match | { page: number } | null;
 
 /** Search for passages in the pages of a PDF, starting at the pages of their location. */
 export function pageLocator(
   pages: readonly string[],
-): (passage: SearchedPassage) => { page: number; quality: Match["quality"] } | null {
+): (passage: SearchedPassage) => { page: number } | null {
   const starts: number[] = [];
   let text = "";
 
@@ -133,7 +133,7 @@ export function pageLocator(
 
   return (passage) => {
     const found = locate(passage);
-    return found && { page: indexAt(starts, found.start) + 1, quality: found.quality };
+    return found && { page: indexAt(starts, found.start) + 1 };
   };
 }
 
@@ -159,20 +159,23 @@ function sectionLocator(sections: readonly Section[]): Locate {
   return hintedLocator(text, headingSpan);
 }
 
+/** Why a passage is not found in its file, `incomplete` if the file was only partially searched. */
+export type Absence = "missing" | "incomplete";
+
 /**
- * Quality of the matches of passages in a text file or the derived words of a file, undefined if it has none.
- * A passage missing from a truncated workbook is `incomplete` rather than `none`.
+ * Absence of passages from a text file or the derived words of a file, undefined if a passage is found.
+ * The matcher is undefined if the file has no words.
  */
-export function contentMatcher(
+export function absenceMatcher(
   content: Derived | string,
-): ((passage: SearchedPassage) => MatchQuality) | undefined {
+): ((passage: SearchedPassage) => Absence | undefined) | undefined {
   const locate = contentLocator(content);
-  const missing =
+  const absence: Absence =
     typeof content !== "string" && content.kind === "sections" && content.truncated
       ? "incomplete"
-      : "none";
+      : "missing";
 
-  return locate && ((passage) => locate(passage)?.quality ?? missing);
+  return locate && ((passage) => (locate(passage) ? undefined : absence));
 }
 
 function contentLocator(content: Derived | string): Locate | undefined {

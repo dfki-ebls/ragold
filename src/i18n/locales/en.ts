@@ -239,16 +239,8 @@ export const en = {
     noKeyFacts: "No key facts yet.",
     staleKeyFact: "No longer part of the answer. Mark it again in the answer and remove this one.",
   },
-  matchQualities: {
-    exact: {
-      label: "Found",
-      description: "The passage appears in the document as is.",
-    },
-    fuzzy: {
-      label: "Similar",
-      description: "Only a similar text was found in the document. Check the passage.",
-    },
-    none: {
+  absences: {
+    missing: {
       label: "Not found",
       description: "The passage does not appear in the document. Check the passage.",
     },

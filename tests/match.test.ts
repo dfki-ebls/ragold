@@ -17,7 +17,6 @@ describe("passageLocator", () => {
     const found = locate("quick brown fox jumps");
 
     expect(found && haystack.slice(found.start, found.end)).toBe("quick** brown fox jum-\nps");
-    expect(found?.quality).toBe("exact");
   });
 
   it("falls back to in-order token coverage above the threshold", () => {
@@ -26,7 +25,6 @@ describe("passageLocator", () => {
     expect(found && haystack.slice(found.start, found.end)).toBe(
       "The **quick** brown fox jum-\nps over the lazy dog",
     );
-    expect(found?.quality).toBe("fuzzy");
     expect(locate("the slow red cat jumps over a lazy dog")).toBeNull();
   });
 
@@ -34,8 +32,8 @@ describe("passageLocator", () => {
     const text = "cats and a cat. Later: a cat.";
     const locate = passageLocator(text);
 
-    expect(locate("cat")).toEqual({ start: 11, end: 14, quality: "exact" });
-    expect(locate("cat", [16, text.length])).toEqual({ start: 25, end: 28, quality: "exact" });
-    expect(locate("ats")?.quality).toBe("fuzzy");
+    expect(locate("cat")).toEqual({ start: 11, end: 14 });
+    expect(locate("cat", [16, text.length])).toEqual({ start: 25, end: 28 });
+    expect(locate("ats")).toEqual({ start: 1, end: 4 });
   });
 });
