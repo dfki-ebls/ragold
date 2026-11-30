@@ -144,10 +144,6 @@ export const en = {
       label: "Helpful",
       description: "Adds useful context but is not required.",
     },
-    irrelevant: {
-      label: "Irrelevant",
-      description: "Does not help to answer the question.",
-    },
     misleading: {
       label: "Misleading",
       description: "Looks relevant but would lead to a wrong answer.",

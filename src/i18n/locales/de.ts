@@ -151,10 +151,6 @@ export const de: TranslationKeys = {
       label: "Hilfreich",
       description: "Liefert nützlichen Kontext, ist aber nicht zwingend.",
     },
-    irrelevant: {
-      label: "Irrelevant",
-      description: "Hilft nicht, die Frage zu beantworten.",
-    },
     misleading: {
       label: "Irreführend",
       description: "Wirkt relevant, würde aber zu einer falschen Antwort führen.",

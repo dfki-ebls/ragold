@@ -6,7 +6,7 @@ Question types follow [CRAG](https://doi.org/10.52202/079017-0335) and answerabi
 
 ## Features
 
-- Create and manage annotations with queries, responses, key facts, and passages graded as needed, helpful, irrelevant, or misleading.
+- Create and manage annotations with queries, responses, key facts, and passages graded as needed, helpful, or misleading.
 - Classify questions by CRAG type and MTRAG answerability with plain-language options, and get soft hints for inconsistent passages.
 - Add passages by selecting text in the built-in document viewer, which records the location automatically:
   page for PDF, nearest heading for DOCX, sheet for XLSX, and line numbers for text files.
@@ -90,7 +90,7 @@ The `annotations.json` file follows format version 4, whose JSON Schema is commi
 - Every object may carry `metadata`, free JSON of other tools that RAGold keeps but ignores.
 - `language` is the optional BCP 47 tag of the content, which is not validated, `notes` are optional everywhere.
 - `questionType` is one of the CRAG types `simple`, `simple_w_condition`, `comparison`, `aggregation`, `set`, `multi-hop`, `post-processing`, `false_premise`, and `answerability` is `answerable`, `partial`, or `unanswerable` (MTRAG without the conversational class).
-- `grade` is `needed`, `helpful`, `irrelevant`, or `misleading`, which maps to graded qrels as 2, 1, 0, and 0, misleading marking a distractor for robustness evaluations.
+- `grade` is `needed`, `helpful`, or `misleading`, which maps to graded qrels as 2, 1, and 0, misleading marking a distractor for robustness evaluations.
 - `location` is `{ type: "page" | "line", from, to }` with one-based bounds, or `{ type: "heading", text }`, which also names the sheet of a workbook.
 - Key facts are verbatim, case-sensitive excerpts of `response`, unique by text, with `importance` `must` or `nice`.
 - Annotations and documents may have an `origin`, the producing system with its `name`, an optional `version`, and an optional `url` of the exact source, such as a message.

@@ -22,7 +22,7 @@ export const QUESTION_TYPES = [
 /** MTRAG answerability without CONVERSATIONAL (Katsis et al. 2025, https://arxiv.org/abs/2501.03468). */
 export const ANSWERABILITIES = ["answerable", "partial", "unanswerable"] as const;
 
-export const PASSAGE_GRADES = ["needed", "helpful", "irrelevant", "misleading"] as const;
+export const PASSAGE_GRADES = ["needed", "helpful", "misleading"] as const;
 
 export const KEY_FACT_IMPORTANCES = ["must", "nice"] as const;
 
@@ -112,7 +112,7 @@ const passageSchema = z
     grade: z
       .enum(PASSAGE_GRADES)
       .describe(
-        "Graded relevance, as qrels needed=2, helpful=1, irrelevant=0. " +
+        "Graded relevance, as qrels needed=2 and helpful=1. " +
           "misleading marks a distractor, 0 for retrieval metrics.",
       ),
     location: locationSchema.optional(),

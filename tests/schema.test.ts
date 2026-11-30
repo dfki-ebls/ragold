@@ -31,7 +31,7 @@ const dataset: Dataset = {
           grade: "needed",
           location: { type: "page", from: 1, to: 2 },
         },
-        { documentId: "doc-2", text: "Released 2026", grade: "irrelevant" },
+        { documentId: "doc-2", text: "Released 2026", grade: "misleading" },
       ],
       keyFacts: [{ text: "2026", importance: "must" }],
       origin: { name: "hivegent", version: "1.0.0", url: "https://example.org/chat/1#message-2" },

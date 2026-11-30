@@ -45,7 +45,6 @@ export function DocumentIcon({
 const GRADE_STYLES: Record<PassageGrade, string> = {
   needed: "border-l-grade-needed",
   helpful: "border-l-grade-helpful",
-  irrelevant: "border-l-grade-irrelevant",
   misleading: "border-l-grade-misleading",
 };
 
