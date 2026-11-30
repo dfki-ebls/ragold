@@ -185,7 +185,15 @@ export function PassageDialog({
             </div>
           </div>
           {documentId !== undefined && (
-            <section className="max-h-48 space-y-2 overflow-auto lg:max-h-none">
+            <section className="max-h-[40dvh] space-y-2 overflow-auto lg:max-h-none">
+              {doc && (
+                <ManualEntry
+                  key={documentId}
+                  defaultOpen={locationType === null}
+                  locationType={locationType}
+                  onAdd={add}
+                />
+              )}
               <h3 className="text-sm font-medium">{listTitle}</h3>
               <PassageList
                 passages={passages}
@@ -197,15 +205,6 @@ export function PassageDialog({
             </section>
           )}
         </div>
-
-        {doc && (
-          <ManualEntry
-            key={documentId}
-            defaultOpen={locationType === null}
-            locationType={locationType}
-            onAdd={add}
-          />
-        )}
 
         <DialogFooter>
           <Button onClick={onClose}>{t("common.done")}</Button>
@@ -335,9 +334,9 @@ function ManualEntry({
             onSubmit={submit}
           />
         </div>
-        <div className="flex flex-wrap items-end justify-end gap-3">
-          <GradePicker value={grade} onChange={setGrade} />
-          <Button disabled={!text.trim() || !grade} onClick={submit}>
+        <div className="space-y-2">
+          <GradePicker value={grade} onChange={setGrade} className="w-full *:flex-1" />
+          <Button disabled={!text.trim() || !grade} onClick={submit} className="w-full">
             {t("passages.manualAdd")}
           </Button>
         </div>

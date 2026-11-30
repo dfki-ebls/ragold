@@ -86,7 +86,12 @@ export function ChoiceCards<T extends string>({
 }
 
 /** Compact single choice with the option descriptions as tooltips. */
-export function ChoiceToggle<T extends string>({ options, value, onChange }: ChoiceProps<T>) {
+export function ChoiceToggle<T extends string>({
+  options,
+  value,
+  onChange,
+  className,
+}: ChoiceProps<T> & { className?: string }) {
   return (
     // Shrinks with truncated labels where its container is too narrow.
     <ToggleGroup
@@ -98,7 +103,7 @@ export function ChoiceToggle<T extends string>({ options, value, onChange }: Cho
         const option = optionOf(options, values[0]);
         if (option) onChange(option.value);
       }}
-      className="max-w-full"
+      className={cn("max-w-full", className)}
     >
       {options.map((option) => (
         <ToggleGroupItem
@@ -117,13 +122,15 @@ export function ChoiceToggle<T extends string>({ options, value, onChange }: Cho
 export function GradePicker({
   value,
   onChange,
+  className,
 }: {
   value: PassageGrade | null;
   onChange: (grade: PassageGrade) => void;
+  className?: string;
 }) {
   const options = useChoiceOptions(PASSAGE_GRADES, "passageGrades");
 
-  return <ChoiceToggle options={options} value={value} onChange={onChange} />;
+  return <ChoiceToggle options={options} value={value} onChange={onChange} className={className} />;
 }
 
 /** One button per option that adds the current selection with that option, disabled without one. */
