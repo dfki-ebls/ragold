@@ -2,7 +2,7 @@ import { FileText, Link, MapPin, ScanSearch, Trash2, TriangleAlert } from "lucid
 import type { TFunction } from "i18next";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { GradePicker } from "@/components/choices";
+import { GRADE_TONES, GradePicker } from "@/components/choices";
 import { FieldError } from "@/components/FieldError";
 import { IconButton } from "@/components/IconButton";
 import { LocationEditor, useLocationDraft } from "@/components/LocationEditor";
@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAbsences } from "@/components/viewers/absence";
 import { type LocationDraft, locationDraft, withLocation } from "@/lib/location";
-import type { Document, Location, Passage, PassageGrade } from "@/lib/schema";
+import type { Document, Location, Passage } from "@/lib/schema";
 import { useDocuments } from "@/lib/store";
 import type { Absence } from "@/lib/viewer";
 import { cn } from "cn";
@@ -41,12 +41,6 @@ export function DocumentIcon({
   const Icon = document && !document.file ? Link : FileText;
   return <Icon className={className} />;
 }
-
-const GRADE_STYLES: Record<PassageGrade, string> = {
-  needed: "border-l-grade-needed",
-  helpful: "border-l-grade-helpful",
-  misleading: "border-l-grade-misleading",
-};
 
 /** Why the passage is not found in the file of its document. */
 function AbsenceBadge({ absence }: { absence: Absence }) {
@@ -98,7 +92,12 @@ function PassageCard({
   };
 
   return (
-    <div className={cn("space-y-2 rounded-xl border border-l-4 p-3", GRADE_STYLES[passage.grade])}>
+    <div
+      className={cn(
+        "space-y-2 rounded-xl border border-l-4 border-l-(--tone) p-3",
+        GRADE_TONES[passage.grade],
+      )}
+    >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="flex min-w-48 flex-1 flex-wrap items-center gap-2 text-sm">
           <DocumentIcon document={doc} className="size-4 shrink-0 text-muted-foreground" />

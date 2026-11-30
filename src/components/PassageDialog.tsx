@@ -2,7 +2,7 @@ import { ChevronDown, PencilLine } from "lucide-react";
 import { type ReactNode, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { AddButtons, GradePicker, useChoiceOptions } from "@/components/choices";
+import { AddButtons, GRADE_TONES, GradePicker, useChoiceOptions } from "@/components/choices";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { DocumentIcon, PassageList } from "@/components/PassageCard";
 import { Badge } from "@/components/ui/badge";
@@ -176,7 +176,12 @@ export function PassageDialog({
           <div className="flex min-h-48 flex-col gap-2">
             {file && locationType && (
               <div className="flex flex-wrap items-center gap-2">
-                <AddButtons options={gradeOptions} disabled={!selection} onAdd={addSelection} />
+                <AddButtons
+                  options={gradeOptions}
+                  disabled={!selection}
+                  onAdd={addSelection}
+                  tones={GRADE_TONES}
+                />
                 <span className="text-sm text-muted-foreground">{t("passages.selectHint")}</span>
               </div>
             )}

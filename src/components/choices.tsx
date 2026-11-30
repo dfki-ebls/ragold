@@ -36,6 +36,24 @@ function optionOf<T extends string>(options: readonly ChoiceOption<T>[], value: 
   return options.find((option) => option.value === value);
 }
 
+/** Classes per option that set its `--tone` color. */
+type Tones<T extends string> = Readonly<Record<T, string>>;
+
+/** The colors of the passage highlights. */
+export const GRADE_TONES: Tones<PassageGrade> = {
+  needed: "[--tone:var(--grade-needed)]",
+  helpful: "[--tone:var(--grade-helpful)]",
+  misleading: "[--tone:var(--grade-misleading)]",
+};
+
+/** Tinted in the `--tone` color, filled and ringed once picked. */
+const TONED =
+  "border-(--tone) bg-(--tone)/50 hover:bg-(--tone)/80 aria-pressed:bg-(--tone) aria-pressed:inset-ring-2 aria-pressed:inset-ring-foreground/30";
+
+function toneOf<T extends string>(tones: Tones<T> | undefined, value: T) {
+  return tones && `${TONED} ${tones[value]}`;
+}
+
 interface ChoiceProps<T extends string> {
   options: readonly ChoiceOption<T>[];
   /** Nothing is selected until the user picks an option. */
@@ -91,7 +109,8 @@ export function ChoiceToggle<T extends string>({
   value,
   onChange,
   className,
-}: ChoiceProps<T> & { className?: string }) {
+  tones,
+}: ChoiceProps<T> & { className?: string; tones?: Tones<T> }) {
   return (
     // Shrinks with truncated labels where its container is too narrow.
     <ToggleGroup
@@ -110,7 +129,7 @@ export function ChoiceToggle<T extends string>({
           key={option.value}
           value={option.value}
           title={option.description}
-          className="min-w-0 shrink"
+          className={cn("min-w-0 shrink", toneOf(tones, option.value))}
         >
           <span className="truncate">{option.label}</span>
         </ToggleGroupItem>
@@ -130,7 +149,15 @@ export function GradePicker({
 }) {
   const options = useChoiceOptions(PASSAGE_GRADES, "passageGrades");
 
-  return <ChoiceToggle options={options} value={value} onChange={onChange} className={className} />;
+  return (
+    <ChoiceToggle
+      options={options}
+      value={value}
+      onChange={onChange}
+      className={className}
+      tones={GRADE_TONES}
+    />
+  );
 }
 
 /** One button per option that adds the current selection with that option, disabled without one. */
@@ -138,17 +165,20 @@ export function AddButtons<T extends string>({
   options,
   disabled,
   onAdd,
+  tones,
 }: {
   options: readonly ChoiceOption<T>[];
   disabled: boolean;
   onAdd: (value: T) => void;
+  tones?: Tones<T>;
 }) {
   return options.map((option) => (
     <Button
       key={option.value}
       type="button"
-      variant="outline"
+      variant={tones ? "secondary" : "outline"}
       size="sm"
+      className={toneOf(tones, option.value)}
       title={option.description}
       disabled={disabled}
       onClick={() => onAdd(option.value)}
