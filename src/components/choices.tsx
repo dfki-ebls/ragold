@@ -88,6 +88,7 @@ export function ChoiceCards<T extends string>({
 /** Compact single choice with the option descriptions as tooltips. */
 export function ChoiceToggle<T extends string>({ options, value, onChange }: ChoiceProps<T>) {
   return (
+    // Shrinks with truncated labels where its container is too narrow.
     <ToggleGroup
       variant="outline"
       size="sm"
@@ -97,10 +98,16 @@ export function ChoiceToggle<T extends string>({ options, value, onChange }: Cho
         const option = optionOf(options, values[0]);
         if (option) onChange(option.value);
       }}
+      className="max-w-full"
     >
       {options.map((option) => (
-        <ToggleGroupItem key={option.value} value={option.value} title={option.description}>
-          {option.label}
+        <ToggleGroupItem
+          key={option.value}
+          value={option.value}
+          title={option.description}
+          className="min-w-0 shrink"
+        >
+          <span className="truncate">{option.label}</span>
         </ToggleGroupItem>
       ))}
     </ToggleGroup>

@@ -57,12 +57,12 @@ function TextContent({ text, passages, focus, onSelect }: ViewerProps & { text: 
 
   return (
     <div className="space-y-3">
-      <div ref={ref} className="font-mono text-xs leading-5" {...handlers}>
+      <div ref={ref} className="w-max min-w-full font-mono text-xs leading-5" {...handlers}>
         {lines.slice(0, limit).map((line, i) => (
           <div
             key={i}
             data-line={i + 1}
-            className="relative min-h-5 pl-14 break-all whitespace-pre-wrap before:absolute before:left-0 before:w-10 before:text-right before:text-muted-foreground before:content-[attr(data-line)] before:select-none"
+            className="relative min-h-5 pl-14 whitespace-pre before:absolute before:left-0 before:w-10 before:text-right before:text-muted-foreground before:content-[attr(data-line)] before:select-none"
           >
             {line}
           </div>

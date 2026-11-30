@@ -185,10 +185,10 @@ function DropZone({
         )}
       >
         <Upload className="w-8 h-8 text-muted-foreground" />
-        <span className="max-w-full text-sm font-medium break-words">
+        <span className="max-w-full text-sm font-medium wrap-break-word">
           {t("documentManager.dropzoneLabel")}
         </span>
-        <span className="max-w-full text-xs text-muted-foreground break-words">{hint}</span>
+        <span className="max-w-full text-xs text-muted-foreground wrap-break-word">{hint}</span>
       </button>
       <input
         ref={inputRef}

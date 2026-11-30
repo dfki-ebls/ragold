@@ -159,7 +159,7 @@ export function PassageDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="flex h-[min(92vh,64rem)] flex-col gap-4 sm:max-w-6xl">
+      <DialogContent className="flex h-[min(92vh,64rem)] flex-col gap-4 sm:max-w-[min(72rem,calc(100%-2rem))]">
         <DialogHeader>
           <DialogTitle>{t("passages.dialogTitle")}</DialogTitle>
           <DialogDescription>{t("passages.dialogDescription")}</DialogDescription>
@@ -172,14 +172,12 @@ export function PassageDialog({
           onChange={choose}
         />
 
-        <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[1fr_22rem]">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_26rem]">
           <div className="flex min-h-48 flex-col gap-2">
             {file && locationType && (
               <div className="flex flex-wrap items-center gap-2">
                 <AddButtons options={gradeOptions} disabled={!selection} onAdd={addSelection} />
-                <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground italic">
-                  {selection?.text ?? t("passages.selectHint")}
-                </span>
+                <span className="text-sm text-muted-foreground">{t("passages.selectHint")}</span>
               </div>
             )}
             <div className="min-h-0 flex-1 overflow-auto rounded-2xl border bg-muted/30 p-4">

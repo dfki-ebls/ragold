@@ -164,7 +164,7 @@ function PassageCard({
           </Button>
         </div>
       )}
-      <blockquote className="line-clamp-4 border-l-2 pl-3 text-sm whitespace-pre-wrap text-muted-foreground">
+      <blockquote className="line-clamp-4 border-l-2 pl-3 text-sm wrap-break-word whitespace-pre-wrap text-muted-foreground">
         {passage.text}
       </blockquote>
       <FieldError message={error} />
