@@ -39,8 +39,11 @@ interface View {
   editing: { [T in Editable]: Editing<Drafts[T]> };
   /** Record to load once the user agrees to discard unsaved form changes. */
   pending: { table: Editable; id: string } | null;
-  /** Archive that awaits the confirmation of its import, sent by the app at `origin` if it is a transfer. */
-  importing: { archive: Archive; origin?: string } | null;
+  /**
+   * Archive that awaits the confirmation of its import, sent by the app at `origin` if it is a transfer,
+   * null while the archive of a transfer is still received, which takes a while for a large one.
+   */
+  importing: { archive: Archive | null; origin?: string } | null;
 }
 
 /** What the page shows, kept in a store so that imports can open what they added. */

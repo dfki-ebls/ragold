@@ -58,6 +58,7 @@ export function listenForTransfer(): void {
   }
 
   let received = false;
+  useView.setState({ importing: { archive: null } });
 
   window.addEventListener("message", (event) => {
     if (event.source !== source) {
@@ -76,6 +77,7 @@ export function listenForTransfer(): void {
     readArchive(message.data.zip, MAX_TRANSFER_SIZE).then(
       (archive) => useView.setState({ importing: { archive, origin: event.origin } }),
       (error: unknown) => {
+        useView.setState({ importing: null });
         finish(event.origin, error);
         reportError(error, "header.importError");
       },

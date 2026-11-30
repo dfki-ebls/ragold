@@ -169,6 +169,7 @@ export const en = {
     title: "Import from another app",
     description:
       "{{origin}} wants to add {{annotations}} annotation(s) and {{documents}} document(s) to the current project.",
+    receiving: "Receiving the transfer. Large documents may take a minute, keep the sending tab open.",
     cancelled: "Import cancelled.",
   },
   annotationManager: {

@@ -176,6 +176,7 @@ export const de: TranslationKeys = {
     title: "Import aus einer anderen Anwendung",
     description:
       "{{origin}} möchte {{annotations}} Annotation(en) und {{documents}} Dokument(e) zum aktuellen Projekt hinzufügen.",
+    receiving: "Die Übertragung wird empfangen. Große Dokumente können eine Minute dauern, lassen Sie den sendenden Tab geöffnet.",
     cancelled: "Import abgebrochen.",
   },
   annotationManager: {

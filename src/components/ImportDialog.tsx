@@ -11,6 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Spinner } from "@/components/ui/spinner";
 import { db, PROJECT_KEY } from "@/lib/db";
 import { adoptedFields, importArchive } from "@/lib/store";
 import { acceptTransfer, rejectTransfer } from "@/lib/transfer";
@@ -18,7 +19,7 @@ import { reportError, showImported, useView } from "@/lib/view";
 
 /**
  * Confirmation of the pending import, a file of the user or a transfer, which names what is added
- * and which project fields are adopted.
+ * and which project fields are adopted, or the wait for the archive of a transfer.
  */
 export function ImportDialog() {
   const { t } = useTranslation();
@@ -69,24 +70,35 @@ export function ImportDialog() {
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>{t(origin ? "transfer.title" : "common.import")}</AlertDialogTitle>
-          <AlertDialogDescription className="space-y-2">
-            <span className="block">
-              {origin
-                ? t("transfer.description", { origin, ...counts })
-                : t("header.importConfirm", counts ?? {})}
-            </span>
-            <span className="block">{t("header.importMerge")}</span>
-            {adopted.map(({ field, value }) => (
-              <span key={field} className="block">
-                {t("header.importAdopt", { field: t(`metadata.${field}`), value })}
+          <AlertDialogTitle>
+            {t(origin || !archive ? "transfer.title" : "common.import")}
+          </AlertDialogTitle>
+          {archive ? (
+            <AlertDialogDescription className="space-y-2">
+              <span className="block">
+                {origin
+                  ? t("transfer.description", { origin, ...counts })
+                  : t("header.importConfirm", counts ?? {})}
               </span>
-            ))}
-          </AlertDialogDescription>
+              <span className="block">{t("header.importMerge")}</span>
+              {adopted.map(({ field, value }) => (
+                <span key={field} className="block">
+                  {t("header.importAdopt", { field: t(`metadata.${field}`), value })}
+                </span>
+              ))}
+            </AlertDialogDescription>
+          ) : (
+            <AlertDialogDescription className="flex items-center gap-2">
+              <Spinner className="shrink-0" />
+              {t("transfer.receiving")}
+            </AlertDialogDescription>
+          )}
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-          <AlertDialogAction onClick={handleConfirm}>{t("common.import")}</AlertDialogAction>
+          {archive && (
+            <AlertDialogAction onClick={handleConfirm}>{t("common.import")}</AlertDialogAction>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
