@@ -74,19 +74,30 @@ export function useStoredFile(
 ): { blob: Blob; derived?: Derived } | null | undefined {
   const hash = file?.sha256;
   const parser = file && extractedParser(file.name);
+  // Separate queries, so that deriving the words later keeps the identity of the blob.
+  // Each result carries its key, since a query keeps its last result while it reruns for another one.
+  const stored = useLiveQuery(
+    async () => ({ hash, row: hash === undefined ? undefined : await db.files.get(hash) }),
+    [hash],
+  );
+  const derived = useLiveQuery(
+    async () => ({
+      hash,
+      parser,
+      row: hash === undefined || !parser ? undefined : await db.derived.get([hash, parser]),
+    }),
+    [hash, parser],
+  );
 
-  return useLiveQuery(async () => {
-    if (hash === undefined) {
-      return null;
-    }
+  if (hash === undefined) {
+    return null;
+  }
 
-    const [stored, derived] = await Promise.all([
-      db.files.get(hash),
-      parser && db.derived.get([hash, parser]),
-    ]);
+  if (stored?.hash !== hash || derived?.hash !== hash || derived.parser !== parser) {
+    return undefined;
+  }
 
-    return stored ? { blob: stored.blob, derived } : null;
-  }, [hash, parser]);
+  return stored.row ? { blob: stored.row.blob, derived: derived.row } : null;
 }
 
 async function quarantine<T>(
@@ -125,17 +136,9 @@ export function openData(): Promise<void> {
   });
 }
 
-/**
- * Run `scope` in one transaction over all tables, so that it is written completely or not at all.
- * A valid record replaces the invalid one with its key, such as a fixed one, by whichever writer creates it.
- */
+/** Run `scope` in one transaction over all tables, so that it is written completely or not at all. */
 function write<T>(scope: () => Promise<T>): Promise<T> {
-  return db.transaction("rw", db.tables, async () => {
-    const result = await scope();
-    await deleteReplacedInvalid();
-
-    return result;
-  });
+  return db.transaction("rw", db.tables, scope);
 }
 
 /** Bump the time of the last change of the dataset, within the transaction of the change. */
@@ -184,6 +187,10 @@ function invalidFiles(rows: readonly InvalidRow[]): string[] {
  * Invalid documents count, since the raw export still ships their files.
  */
 async function deleteUnusedFiles(hashes: readonly string[]): Promise<void> {
+  if (hashes.length === 0) {
+    return;
+  }
+
   const [valid, invalid] = await Promise.all([
     db.documents.where("file.sha256").anyOf(hashes).keys(),
     db.invalid.toArray(),
@@ -194,13 +201,12 @@ async function deleteUnusedFiles(hashes: readonly string[]): Promise<void> {
   await db.derived.where("sha256").anyOf(unused).delete();
 }
 
-/** Delete the invalid records that a valid one with the same key replaced, and their unused files. */
-async function deleteReplacedInvalid(): Promise<void> {
-  const invalid = await db.invalid.toArray();
-  const valid = await Promise.all(
-    invalid.map(({ table, id }) => db.table<unknown, string>(table).get(id)),
-  );
-  const replaced = invalid.filter((_, i) => valid[i] !== undefined);
+/**
+ * Delete the invalid records with the keys of valid ones that were just written, and their unused files.
+ * A valid record replaces the invalid one with its key, such as a fixed one, by whichever writer creates it.
+ */
+async function deleteReplacedInvalid(keys: [RecordTable, string][]): Promise<void> {
+  const replaced = (await db.invalid.bulkGet(keys)).filter((row) => row !== undefined);
   await db.invalid.bulkDelete(replaced.map(({ table, id }) => [table, id]));
   await deleteUnusedFiles(invalidFiles(replaced));
 }
@@ -220,7 +226,7 @@ async function removePassages(ids: ReadonlySet<string>, time: string): Promise<v
 
 /**
  * Save an annotation, a new one without `id`, and return its id.
- * A record deleted elsewhere meanwhile is created again.
+ * Its origin and metadata are kept. A record deleted elsewhere meanwhile is created again.
  * Throws a `ZodError` if the content is invalid or a passage refers to an unknown document.
  */
 export function saveAnnotation(content: AnnotationContent, id = uuidv7()): Promise<string> {
@@ -229,11 +235,14 @@ export function saveAnnotation(content: AnnotationContent, id = uuidv7()): Promi
     const existing = await db.annotations.get(id);
     const annotation = annotationSchema.parse({
       ...content,
+      origin: existing?.origin,
+      metadata: existing?.metadata,
       createdAt: existing?.createdAt ?? time,
       updatedAt: time,
     });
     await checkDocuments(annotation.passages);
     await db.annotations.put({ ...annotation, id });
+    await deleteReplacedInvalid([["annotations", id]]);
     await touch(time);
 
     return id;
@@ -271,7 +280,7 @@ async function readFile(file: File): Promise<FileContent> {
 
 /**
  * Extract `files` before the transaction that stores them, which extraction would end,
- * and return the function that stores the used ones with their derived content within it.
+ * and return the function that stores the used ones that are missing with their derived content within it.
  */
 async function storeFiles(
   files: readonly FileContent[],
@@ -279,8 +288,15 @@ async function storeFiles(
   const derived = await deriveFiles(files.map(({ info, blob }) => ({ ...info, blob })));
 
   return async (used = files) => {
-    const hashes = new Set(used.map(({ info }) => info.sha256));
-    await db.files.bulkPut(used.map(({ info, blob }) => ({ sha256: info.sha256, blob })));
+    const stored = new Set(
+      await db.files
+        .where(":id")
+        .anyOf(used.map(({ info }) => info.sha256))
+        .primaryKeys(),
+    );
+    const missing = used.filter(({ info }) => !stored.has(info.sha256));
+    const hashes = new Set(missing.map(({ info }) => info.sha256));
+    await db.files.bulkPut(missing.map(({ info, blob }) => ({ sha256: info.sha256, blob })));
     await db.derived.bulkPut(derived.filter(({ sha256 }) => hashes.has(sha256)));
   };
 }
@@ -293,16 +309,20 @@ interface UploadResult {
 
 /** Add a document for each file in one transaction, files with known content reuse their document. */
 export async function addFiles(files: readonly File[]): Promise<UploadResult[]> {
-  const contents = await Promise.all(files.map(readFile));
+  const contents: FileContent[] = [];
+
+  // One at a time, so that only one file is copied and hashed at once.
+  for (const file of files) {
+    contents.push(await readFile(file));
+  }
+
   const store = await storeFiles(contents);
 
   return write(async () => {
     const time = now();
     const results: UploadResult[] = [];
-    const added: FileContent[] = [];
 
-    for (const content of contents) {
-      const { info } = content;
+    for (const { info } of contents) {
       const existing = await db.documents.where("file.sha256").equals(info.sha256).first();
 
       if (existing) {
@@ -318,11 +338,11 @@ export async function addFiles(files: readonly File[]): Promise<UploadResult[]> 
         updatedAt: time,
       });
       await db.documents.add({ ...document, id });
-      added.push(content);
       results.push({ id });
     }
 
-    await store(added);
+    // A reused document also gets its file back if that is missing.
+    await store();
     await touch(time);
 
     return results;
@@ -340,7 +360,8 @@ export async function saveDocument(
   id = uuidv7(),
   file?: File,
 ): Promise<string> {
-  const attached = file && (await readFile(file));
+  const hasFile = file && (await db.documents.get(id))?.file;
+  const attached = file && !hasFile ? await readFile(file) : undefined;
   const store = attached && (await storeFiles([attached]));
 
   return write(async () => {
@@ -360,6 +381,7 @@ export async function saveDocument(
     }
 
     await db.documents.put({ ...document, id });
+    await deleteReplacedInvalid([["documents", id]]);
     await touch(time);
 
     return id;
@@ -382,6 +404,10 @@ export function deleteDocument(id: string): Promise<void> {
   });
 }
 
+export function countAnnotations(): Promise<number> {
+  return db.annotations.count();
+}
+
 export async function getFile(hash: string): Promise<Blob | undefined> {
   return (await db.files.get(hash))?.blob;
 }
@@ -397,6 +423,7 @@ export function updateProject(fields: Partial<ProjectFields>): Promise<void> {
       updatedAt: now(),
     });
     await db.project.put(project, PROJECT_KEY);
+    await deleteReplacedInvalid([["project", PROJECT_KEY]]);
   });
 }
 
@@ -423,7 +450,10 @@ export interface ImportResult {
   documents: ImportCounts;
   /** Ids of the annotations that were added or updated. */
   imported: string[];
-  /** Names of the incoming documents left out, since they have another file than the local ones with their ids. */
+  /**
+   * Names of the incoming documents left out, since they have another file than the local ones with their ids.
+   * The annotations that refer to them are skipped too.
+   */
   conflicts: string[];
 }
 
@@ -478,70 +508,92 @@ export function adoptedFields(project: Project, data: Dataset): (typeof ADOPTED_
   );
 }
 
+/** Records of an archive that an import writes, with the files they need, computed against the local records. */
+async function planImport({ data, files }: Archive) {
+  const documentEntries = Object.entries(data.documents);
+  const annotationEntries = Object.entries(data.annotations);
+  const [localDocuments, localAnnotations, project] = await Promise.all([
+    storedById(db.documents, documentEntries),
+    storedById(db.annotations, annotationEntries),
+    storedProject(),
+  ]);
+  const changesFile = ([id, { file }]: [string, Document]) => {
+    const local = localDocuments.get(id)?.file;
+    return local !== undefined && file?.sha256 !== local.sha256;
+  };
+  const conflicts = documentEntries.filter(changesFile);
+  const left = new Set(conflicts.map(([id]) => id));
+  const importable = annotationEntries.filter(
+    ([, { passages }]) => !passages.some(({ documentId }) => left.has(documentId)),
+  );
+  const counts = {
+    annotations: { added: 0, updated: 0, skipped: annotationEntries.length - importable.length },
+    documents: { added: 0, updated: 0, skipped: 0 },
+  };
+  const annotations = merge(importable, localAnnotations, counts.annotations);
+  const documents = merge(
+    documentEntries.filter((entry) => !changesFile(entry)),
+    localDocuments,
+    counts.documents,
+  );
+  const used = documents.flatMap(({ file }) => {
+    if (!file) {
+      return [];
+    }
+
+    const blob = files.get(file.sha256);
+
+    if (!blob) {
+      throw new AppError("fileMissing", { name: file.name });
+    }
+
+    return [{ info: file, blob }];
+  });
+  const adopted = adoptedFields(project, data).map((field) => [field, data[field]]);
+
+  return {
+    counts,
+    annotations,
+    documents,
+    used,
+    project,
+    adopted,
+    conflicts: conflicts.map(([, { name }]) => name),
+  };
+}
+
 /**
  * Import an archive in one transaction, keeping its ids.
  * An incoming record replaces the local one with the same id unless that was updated later.
- * The file of a document is bound to its id, so an incoming one with another file is left out.
- * The unset fields of the project are adopted from the archive.
+ * The file of a document is bound to its id, so an incoming one with another file is left out,
+ * together with the annotations whose passages refer to it.
+ * The unset fields of the project are adopted from the archive, and its time only changes with the data.
  */
-export async function importArchive({ data, files }: Archive): Promise<ImportResult> {
-  const documentEntries = Object.entries(data.documents);
-  const annotationEntries = Object.entries(data.annotations);
-  const store = await storeFiles(
-    documentEntries.flatMap(([, { file }]) => {
-      const blob = file && files.get(file.sha256);
-      return file && blob ? [{ info: file, blob }] : [];
-    }),
-  );
+export async function importArchive(archive: Archive): Promise<ImportResult> {
+  // Planned before the transaction to extract only the files that it writes, and again within it.
+  const store = await storeFiles((await planImport(archive)).used);
 
   return write(async () => {
-    const counts = {
-      annotations: { added: 0, updated: 0, skipped: 0 },
-      documents: { added: 0, updated: 0, skipped: 0 },
-    };
-    const [localDocuments, localAnnotations, project] = await Promise.all([
-      storedById(db.documents, documentEntries),
-      storedById(db.annotations, annotationEntries),
-      storedProject(),
-    ]);
-    const changesFile = ([id, { file }]: [string, Document]) => {
-      const local = localDocuments.get(id)?.file;
-      return local !== undefined && file?.sha256 !== local.sha256;
-    };
-    const annotations = merge(annotationEntries, localAnnotations, counts.annotations);
-    const documents = merge(
-      documentEntries.filter((entry) => !changesFile(entry)),
-      localDocuments,
-      counts.documents,
-    );
-    const used = documents.flatMap(({ file }) => {
-      if (!file) {
-        return [];
-      }
-
-      const blob = files.get(file.sha256);
-
-      if (!blob) {
-        throw new AppError("fileMissing", { name: file.name });
-      }
-
-      return [{ info: file, blob }];
-    });
-    const adopted = adoptedFields(project, data).map((field) => [field, data[field]]);
+    const { counts, annotations, documents, used, project, adopted, conflicts } =
+      await planImport(archive);
 
     await store(used);
     await db.documents.bulkPut(documents);
     await db.annotations.bulkPut(annotations);
-    await db.project.put(
-      projectSchema.parse({ ...project, ...Object.fromEntries(adopted), updatedAt: now() }),
-      PROJECT_KEY,
-    );
+    await deleteReplacedInvalid([
+      ...documents.map(({ id }): [RecordTable, string] => ["documents", id]),
+      ...annotations.map(({ id }): [RecordTable, string] => ["annotations", id]),
+    ]);
 
-    return {
-      ...counts,
-      imported: annotations.map(({ id }) => id),
-      conflicts: documentEntries.filter(changesFile).map(([, { name }]) => name),
-    };
+    if (documents.length + annotations.length + adopted.length > 0) {
+      await db.project.put(
+        projectSchema.parse({ ...project, ...Object.fromEntries(adopted), updatedAt: now() }),
+        PROJECT_KEY,
+      );
+      await deleteReplacedInvalid([["project", PROJECT_KEY]]);
+    }
+
+    return { ...counts, imported: annotations.map(({ id }) => id), conflicts };
   });
 }
 

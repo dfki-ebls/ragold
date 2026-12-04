@@ -1,4 +1,3 @@
-import dayjs from "dayjs";
 import { z } from "zod";
 import { AppError } from "@/lib/errors";
 import { datasetSchema, filePath, FORMAT_VERSION } from "@/lib/schema";
@@ -52,7 +51,7 @@ export async function readArchive(blob: Blob, maxSize = Infinity): Promise<Archi
 
   const json = await entry
     .arrayBuffer()
-    .then((bytes) => z.json().parse(JSON.parse(new TextDecoder().decode(bytes))))
+    .then((bytes): unknown => JSON.parse(new TextDecoder().decode(bytes)))
     .catch(() => {
       throw new AppError("archiveUnreadable");
     });
@@ -117,7 +116,9 @@ export async function zipArchive({ data, files }: ArchiveContent<object>): Promi
 }
 
 async function downloadArchive(content: ArchiveContent<object>, prefix: string): Promise<void> {
-  downloadBlob(await zipArchive(content), `${prefix}-${dayjs().format("YYYYMMDD-HHmmss")}.zip`);
+  // UTC time of the export, such as 20260101-120000 for 2026-01-01T12:00:00.000Z.
+  const time = new Date().toISOString().slice(0, 19).replaceAll(/[-:]/g, "").replace("T", "-");
+  downloadBlob(await zipArchive(content), `${prefix}-${time}.zip`);
 }
 
 /** Download the dataset, and return the names of documents whose file is missing and was left out. */

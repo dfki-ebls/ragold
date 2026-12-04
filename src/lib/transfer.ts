@@ -35,7 +35,14 @@ function respond(origin: string, response: TransferResponse): void {
   opener?.postMessage(response, origin === "null" ? "*" : origin);
 }
 
+/** Progress of the transfer, a page accepts a single archive. */
+let state: "off" | "waiting" | "reading" | "closed" = "off";
+
+/** Origin of the opener once it sent an archive, any before. */
+let sender = "*";
+
 function finish(origin: string, error?: unknown, count = 0): void {
+  state = "closed";
   respond(
     origin,
     error === undefined
@@ -57,7 +64,7 @@ export function listenForTransfer(): void {
     return;
   }
 
-  let received = false;
+  state = "waiting";
   useView.setState({ importing: { archive: null } });
 
   window.addEventListener("message", (event) => {
@@ -67,19 +74,28 @@ export function listenForTransfer(): void {
 
     const message = transferRequestSchema.safeParse(event.data);
 
-    if (!message.success || received) {
-      const error = received ? "Only one import is accepted per page load" : "Malformed message";
+    if (!message.success || state !== "waiting") {
+      const error =
+        state === "waiting" ? "Malformed message" : "Only one import is accepted per page load";
       respond(event.origin, { type: "ragold:result", ok: false, error });
       return;
     }
 
-    received = true;
+    state = "reading";
+    sender = event.origin;
     readArchive(message.data.zip, MAX_TRANSFER_SIZE).then(
-      (archive) => useView.setState({ importing: { archive, origin: event.origin } }),
+      (archive) => {
+        // Unless the user cancelled while it was read.
+        if (state === "reading") {
+          useView.setState({ importing: { archive, origin: event.origin } });
+        }
+      },
       (error: unknown) => {
-        useView.setState({ importing: null });
-        finish(event.origin, error);
-        reportError(error, "header.importError");
+        if (state === "reading") {
+          useView.setState({ importing: null });
+          finish(event.origin, error);
+          reportError(error, "header.importError");
+        }
       },
     );
   });
@@ -100,6 +116,7 @@ export async function acceptTransfer(archive: Archive, origin: string): Promise<
   }
 }
 
-export function rejectTransfer(origin: string): void {
-  finish(origin, new Error("Import cancelled by the user"));
+/** Answer the opener that the user cancelled, also while the archive is awaited or read. */
+export function rejectTransfer(): void {
+  finish(sender, new Error("Import cancelled by the user"));
 }

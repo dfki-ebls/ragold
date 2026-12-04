@@ -40,6 +40,26 @@ function content(documentId: string): AnnotationContent {
   };
 }
 
+function dataset(
+  documents: Record<string, Document>,
+  annotations: Record<string, Annotation> = {},
+  updatedAt = earlier,
+): Dataset {
+  return {
+    version: 4,
+    author: "Ann",
+    project: "Imported",
+    createdAt: earlier,
+    updatedAt,
+    annotations,
+    documents,
+  };
+}
+
+async function fileInfo(bytes: Uint8Array<ArrayBuffer>, name: string) {
+  return { name, size: bytes.byteLength, sha256: await sha256(bytes) };
+}
+
 beforeEach(async () => {
   await db.delete();
   await db.open();
@@ -54,19 +74,46 @@ it("saves the last write, also of a record deleted elsewhere", async () => {
   expect(await db.annotations.count()).toBe(1);
 });
 
-it("deletes files and their derived content together with their last reference", async () => {
-  const [{ id }] = await addFiles([new File(["first"], "a.docx")]);
-  const annotationId = await saveAnnotation(content(id));
-  const [first] = await db.files.toCollection().primaryKeys();
+it("keeps the origin and metadata of an annotation through saves", async () => {
+  const documentId = await saveDocument({ name: "Source" });
+  const origin = { name: "hivegent" };
+  const metadata = { tool: "x" };
+  await db.annotations.put({
+    ...content(documentId),
+    origin,
+    metadata,
+    id: "ann",
+    createdAt: earlier,
+    updatedAt: earlier,
+  });
+  await saveAnnotation({ ...content(documentId), notes: "Edited" }, "ann");
 
-  expect(await db.derived.get([first, "docx"])).toMatchObject({ kind: "failed" });
+  expect(await db.annotations.get("ann")).toMatchObject({ origin, metadata, notes: "Edited" });
+});
 
-  await deleteDocument(id);
+it("reuses the document of a known file and stores its file again if it is missing", async () => {
+  const [{ id }] = await addFiles([new File(["same"], "a.txt")]);
+  const [again] = await addFiles([new File(["same"], "b.txt")]);
 
-  expect([await db.files.count(), await db.derived.count(), await db.documents.count()]).toEqual([
-    0, 0, 0,
+  expect(again).toEqual({ id, existing: "a.txt" });
+
+  await db.files.clear();
+  await addFiles([new File(["same"], "b.txt")]);
+
+  expect([await db.documents.count(), await db.files.count()]).toEqual([1, 1]);
+});
+
+it("exports documents without their missing file and lists them", async () => {
+  await updateProject({ author: "Ann", project: "P" });
+  await addFiles([new File(["x"], "a.txt")]);
+  await db.files.clear();
+  const { data, files, missing } = await exportDataset();
+
+  expect([Object.values(data.documents)[0].file, files.size, missing]).toEqual([
+    undefined,
+    0,
+    ["a.txt"],
   ]);
-  expect((await db.annotations.get(annotationId))?.passages).toEqual([]);
 });
 
 it("attaches a file only to a document without one", async () => {
@@ -96,9 +143,9 @@ it("extracts outdated derived content again on startup, except of text files", a
   expect((await db.derived.toArray())[0].extractor).toBeGreaterThan(0);
 });
 
-it("derives content per parser and deletes all of it with the file", async () => {
+it("derives content per parser and deletes all of it with the last reference to the file", async () => {
   const bytes = new TextEncoder().encode("same");
-  const file = { size: bytes.byteLength, sha256: await sha256(bytes) };
+  const file = await fileInfo(bytes, "a.docx");
   const document = (name: string) => ({
     name,
     file: { ...file, name },
@@ -106,27 +153,21 @@ it("derives content per parser and deletes all of it with the file", async () =>
     updatedAt: earlier,
   });
   await importArchive({
-    data: {
-      version: 4,
-      author: "Ann",
-      project: "P",
-      createdAt: earlier,
-      updatedAt: earlier,
-      annotations: {},
-      documents: { a: document("a.docx"), b: document("b.xlsx") },
-    },
+    data: dataset({ a: document("a.docx"), b: document("b.xlsx") }),
     files: new Map([[file.sha256, new Blob([bytes])]]),
   });
+  const id = await saveAnnotation(content("a"));
 
   expect((await db.derived.toArray()).map(({ parser }) => parser)).toEqual(["docx", "xlsx"]);
 
   await deleteDocument("a");
 
-  expect(await db.derived.count()).toBe(2);
+  expect([await db.files.count(), await db.derived.count()]).toEqual([1, 2]);
+  expect((await db.annotations.get(id))?.passages).toEqual([]);
 
   await deleteDocument("b");
 
-  expect(await db.derived.count()).toBe(0);
+  expect([await db.files.count(), await db.derived.count()]).toEqual([0, 0]);
 });
 
 it("keeps an invalid project aside until the project fields are set", async () => {
@@ -161,18 +202,10 @@ it("moves invalid records aside on open until they are deleted", async () => {
 
 it("keeps the files of invalid documents until they are deleted", async () => {
   const bytes = new TextEncoder().encode("shared");
-  const file = { name: "a.txt", size: bytes.byteLength, sha256: await sha256(bytes) };
+  const file = await fileInfo(bytes, "a.txt");
   const document = { file, createdAt: earlier, updatedAt: earlier };
   await importArchive({
-    data: {
-      version: 4,
-      author: "Ann",
-      project: "P",
-      createdAt: earlier,
-      updatedAt: earlier,
-      annotations: {},
-      documents: { a: { name: "A", ...document }, b: { name: "B", ...document } },
-    },
+    data: dataset({ a: { name: "A", ...document }, b: { name: "B", ...document } }),
     files: new Map([[file.sha256, new Blob([bytes])]]),
   });
   await db.documents.update("b", { name: " " });
@@ -226,21 +259,13 @@ describe("importArchive", () => {
   async function archive(updatedAt: string, files = true) {
     const document: Document = {
       name: "Report",
-      file: { name: "report.txt", size: bytes.byteLength, sha256: await sha256(bytes) },
+      file: await fileInfo(bytes, "report.txt"),
       origin,
       createdAt: earlier,
       updatedAt,
     };
     const annotation: Annotation = { ...content("doc"), origin, createdAt: earlier, updatedAt };
-    const data: Dataset = {
-      version: 4,
-      author: "Ann",
-      project: "Imported",
-      createdAt: earlier,
-      updatedAt,
-      annotations: { ann: annotation },
-      documents: { doc: document },
-    };
+    const data = dataset({ doc: document }, { ann: annotation }, updatedAt);
 
     return {
       data,
@@ -293,6 +318,14 @@ describe("importArchive", () => {
     expect([data.annotations.ann.origin, data.documents.doc.origin]).toEqual([origin, origin]);
   });
 
+  it("keeps the project time if nothing is written", async () => {
+    await importArchive(await archive(later));
+    await db.project.update("project", { updatedAt: earlier });
+    await importArchive(await archive(earlier));
+
+    expect((await db.project.get("project"))?.updatedAt).toBe(earlier);
+  });
+
   it("leaves out documents that change the file of their id", async () => {
     await importArchive(await archive(later));
     const { data } = await archive("2026-03-01T00:00:00.000Z");
@@ -304,6 +337,7 @@ describe("importArchive", () => {
       { added: 0, updated: 0, skipped: 0 },
       ["Report"],
     ]);
+    expect(result.annotations).toEqual({ added: 0, updated: 0, skipped: 1 });
     expect((await db.documents.get("doc"))?.file?.sha256).toBe(await sha256(bytes));
   });
 

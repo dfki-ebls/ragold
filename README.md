@@ -85,10 +85,10 @@ The `annotations.json` file follows format version 4, whose JSON Schema is commi
 ```
 
 - Objects are strict, absent values are omitted rather than null or empty, and reading and writing use the same schema.
-- Texts and record ids are trimmed when read and must not be blank, timestamps are UTC ISO 8601 with any precision, written with milliseconds.
+- Texts are trimmed when read and must not be blank, record ids must not be blank or have surrounding whitespace, and timestamps are UTC ISO 8601 with any precision, normalized to milliseconds when read.
   RAGold creates UUIDv7 ids and keeps the ids of imported records.
 - Every object may carry `metadata`, free JSON of other tools that RAGold keeps but ignores.
-- `language` is the optional BCP 47 tag of the content, which is not validated, `notes` are optional everywhere.
+- `language` is the optional BCP 47 tag of the content, which is not validated, `notes` are optional for the dataset, annotations, and documents.
 - `questionType` is one of the CRAG types `simple`, `simple_w_condition`, `comparison`, `aggregation`, `set`, `multi-hop`, `post-processing`, `false_premise`, and `answerability` is `answerable`, `partial`, or `unanswerable` (MTRAG without the conversational class).
 - `grade` is `needed`, `helpful`, or `misleading`, which maps to graded qrels as 2, 1, and 0, misleading marking a distractor for robustness evaluations.
 - `location` is `{ type: "page" | "line", from, to }` with one-based bounds, or `{ type: "heading", text }`, which also names the sheet of a workbook.
@@ -104,7 +104,8 @@ The `annotations.json` file follows format version 4, whose JSON Schema is commi
 Importing an archive verifies every file against its size and hash and writes everything in one transaction or nothing.
 An archive picked by the user has no total size limit, so every export imports again.
 An imported record replaces the local one with the same id unless that was updated later, so a record edited here since its last import is kept.
-An imported document with another file than the local one with its id is left out and reported.
+An imported document with another file than the local one with its id is left out and reported, and the annotations whose passages refer to it are skipped.
+The project is only marked as changed if an import wrote records or filled fields.
 The author, project, language, notes, and metadata of the archive only fill fields that are still empty.
 Archives of other versions are rejected.
 
@@ -131,5 +132,5 @@ Evaluators should apply the same rule, which mirrors the approximate provenance 
 Other apps can send an archive without a file download.
 They open RAGold with `window.open("<ragold>/#import")`, wait for `{ type: "ragold:ready", versions: [4] }`, and post `{ type: "ragold:import", zip }` with the archive as a `Blob` of at most 1 GB, packed and unpacked.
 After the user confirms the import, RAGold answers with `{ type: "ragold:result", ok: true, count }` or `{ type: "ragold:result", ok: false, error }`.
-Malformed messages, invalid archives, and repeated imports are answered with an error, since only one import is accepted per page load.
+Malformed messages, invalid archives, and every message after the import finished or was cancelled are answered with an error, since only one import is accepted per page load.
 The message schemas are defined in [`src/lib/transfer.ts`](src/lib/transfer.ts).

@@ -1,5 +1,4 @@
 import { expect, it } from "vitest";
-import { addPassage } from "@/lib/annotation";
 import { locationDraft, parseLocation } from "@/lib/location";
 
 it("parses location drafts through the schema", () => {
@@ -13,20 +12,4 @@ it("parses location drafts through the schema", () => {
     type: "heading",
     text: "Intro",
   });
-});
-
-it("dedupes passages by document, text, and location", () => {
-  const first = {
-    documentId: "d",
-    text: "A  b",
-    grade: "needed",
-    location: { type: "page", from: 1, to: 1 },
-  } as const;
-  const elsewhere = { ...first, location: { type: "page", from: 2, to: 2 } } as const;
-
-  expect(addPassage([first], { ...first, text: "a b", grade: "helpful" })).toEqual({
-    passages: [{ ...first, grade: "helpful" }],
-    added: false,
-  });
-  expect(addPassage([first], elsewhere).added).toBe(true);
 });

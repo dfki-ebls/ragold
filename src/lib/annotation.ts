@@ -30,8 +30,8 @@ export function annotationDraft(annotation: Annotation | undefined): AnnotationD
     return emptyDraft;
   }
 
-  const { createdAt: _, updatedAt: __, ...content } = annotation;
-  return content;
+  const { query, response, questionType, answerability, passages, keyFacts, notes } = annotation;
+  return { query, response, questionType, answerability, passages, keyFacts, notes };
 }
 
 /** The draft with blank notes omitted, ready for validation, which trims the texts. */

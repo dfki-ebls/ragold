@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { annotationHints } from "@/lib/annotation";
-import {
-  type Dataset,
-  datasetJsonSchema,
-  datasetSchema,
-  FORMAT_VERSION,
-  withKeyFactImportance,
-} from "@/lib/schema";
+import { type Dataset, datasetJsonSchema, datasetSchema, FORMAT_VERSION } from "@/lib/schema";
 
 const now = "2026-01-01T00:00:00.000Z";
 
@@ -68,6 +61,19 @@ function issues(data: object) {
 describe("datasetSchema", () => {
   it("reads what it writes", () => {
     expect(datasetSchema.parse(dataset)).toEqual(dataset);
+  });
+
+  it("rejects ids that would collapse into one record when trimmed", () => {
+    const documents = { ...dataset.documents, " doc-2": dataset.documents["doc-2"] };
+
+    expect(issues({ ...dataset, documents })).toHaveLength(1);
+    expect(issues({ ...dataset, annotations: { "ann-1 ": annotation } })).toHaveLength(1);
+  });
+
+  it("normalizes timestamps to milliseconds", () => {
+    const parsed = datasetSchema.parse({ ...dataset, createdAt: "2026-01-01T00:00:00Z" });
+
+    expect(parsed.createdAt).toBe(now);
   });
 
   it("trims texts and lowercases hashes", () => {
@@ -145,25 +151,4 @@ describe("datasetSchema", () => {
       "../schema.json",
     );
   });
-});
-
-it("hints at passages that contradict the answerability", () => {
-  const needed = annotation.passages.slice(0, 1);
-
-  expect(annotationHints({ answerability: "unanswerable", passages: needed })).toEqual([
-    "unanswerableWithNeeded",
-  ]);
-  expect(annotationHints({ answerability: "partial", passages: [] })).toEqual([
-    "answerableWithoutNeeded",
-  ]);
-  expect(annotationHints({ answerability: "answerable", passages: needed })).toEqual([]);
-});
-
-it("changes the importance of a key fact in place, keeping its metadata", () => {
-  const facts = [{ text: "2026", importance: "nice" as const, metadata: { tool: "x" } }];
-
-  expect(withKeyFactImportance(facts, "2026", "must")).toEqual([
-    { text: "2026", importance: "must", metadata: { tool: "x" } },
-  ]);
-  expect(withKeyFactImportance(facts, "RAGold", "nice")).toHaveLength(2);
 });

@@ -60,16 +60,19 @@ const text = z.string().trim().min(1).meta({
   description: "Text that is trimmed when read and must not be blank.",
 });
 
-const timestamp = z.iso.datetime().meta({
-  id: "Timestamp",
-  description: "UTC ISO 8601 timestamp, written with milliseconds.",
-});
+const timestamp = z.iso
+  .datetime()
+  .transform((value) => new Date(value).toISOString())
+  .meta({
+    id: "Timestamp",
+    description: "UTC ISO 8601 timestamp with any precision, normalized to milliseconds when read.",
+  });
 
+// Not trimmed when read, since ids that differ only by whitespace would collapse into one record.
 const idSchema = z
   .string()
-  .trim()
-  .min(1)
-  .meta({ id: "Id", description: "Record key, trimmed when read and not blank." });
+  .regex(/^\S(?:[\s\S]*\S)?$/, "Expected a non-blank id without surrounding whitespace.")
+  .meta({ id: "Id", description: "Record key, not blank and without surrounding whitespace." });
 
 const timestamps = { createdAt: timestamp, updatedAt: timestamp };
 
@@ -137,9 +140,7 @@ const annotationContentShape = {
   answerability: z.enum(ANSWERABILITIES).describe("MTRAG answerability."),
   passages: z.array(passageSchema).describe("Passages of the documents graded for the query."),
   keyFacts: z.array(keyFactSchema).describe("Parts of the response a good answer contains."),
-  origin: originSchema.optional(),
   notes: text.optional().describe("Free-text notes."),
-  metadata,
 };
 
 /** Key facts with the importance of the one with `text` set, keeping its other fields, or with it added. */
@@ -178,13 +179,18 @@ function checkKeyFacts(
   });
 }
 
-/** Annotation without timestamps, as edited in the form. */
+/** Fields of an annotation that the user edits, whose origin and metadata RAGold keeps as they are. */
 export const annotationContentSchema = z
   .strictObject(annotationContentShape)
   .superRefine(checkKeyFacts);
 
 export const annotationSchema = z
-  .strictObject({ ...annotationContentShape, ...timestamps })
+  .strictObject({
+    ...annotationContentShape,
+    origin: originSchema.optional(),
+    metadata,
+    ...timestamps,
+  })
   .superRefine(checkKeyFacts)
   .meta({ id: "Annotation" });
 
@@ -294,9 +300,9 @@ export type Document = z.output<typeof documentSchema>;
 export type Project = z.output<typeof projectSchema>;
 export type Dataset = z.output<typeof datasetSchema>;
 
-/** JSON Schema of `annotations.json`, the contract for producers such as hivegent. */
+/** JSON Schema of `annotations.json`, the contract for producers such as hivegent, which describes what is read. */
 export function datasetJsonSchema() {
-  return z.toJSONSchema(datasetSchema);
+  return z.toJSONSchema(datasetSchema, { io: "input" });
 }
 
 /** Path of the content with a hash in archives. */
