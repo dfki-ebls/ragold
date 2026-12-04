@@ -1,10 +1,9 @@
 import { Folder, Languages, type LucideIcon, StickyNote, User } from "lucide-react";
 import { type FocusEvent, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FieldError } from "@/components/FieldError";
+import { FormField } from "@/components/FormField";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { projectSchema } from "@/lib/schema";
 import { type ProjectFields, updateProject, useProject } from "@/lib/store";
@@ -49,37 +48,37 @@ function ProjectField({ field, icon: Icon, required, error }: FieldDescriptor) {
   };
 
   const props = {
-    id,
     defaultValue: stored,
-    "aria-invalid": invalid,
     onChange: () => setInvalid(false),
     onBlur: save,
     placeholder: t(`metadata.${field}Placeholder`),
   };
 
+  // Inputs are keyed by the stored value, so that a stored change, also of another tab, replaces what was typed.
   return (
-    <div className="space-y-2">
-      <Label htmlFor={id} className="flex items-center gap-2">
-        <Icon className="w-4 h-4" />
-        {t(`metadata.${field}`)}
-        {required && " *"}
-      </Label>
-      {/* Keyed by the stored value, so that a stored change, also of another tab, replaces what was typed. */}
-      {field === "notes" ? (
-        <Textarea key={stored} {...props} rows={3} />
-      ) : (
-        <Input key={stored} {...props} />
-      )}
-      {error && <FieldError message={invalid ? t(error) : undefined} />}
-    </div>
+    <FormField
+      id={id}
+      label={t(`metadata.${field}`)}
+      icon={Icon}
+      required={required}
+      error={invalid && error ? t(error) : undefined}
+    >
+      {(control) =>
+        field === "notes" ? (
+          <Textarea key={stored} {...control} {...props} rows={3} />
+        ) : (
+          <Input key={stored} {...control} {...props} />
+        )
+      }
+    </FormField>
   );
 }
 
 export function MetadataManager() {
   return (
     <Card className="mb-4">
-      <CardContent className="pt-6">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+      <CardContent className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {GRID_FIELDS.map((descriptor) => (
             <ProjectField key={descriptor.field} {...descriptor} />
           ))}

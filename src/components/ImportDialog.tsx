@@ -28,6 +28,8 @@ export function ImportDialog() {
   const project = useLiveQuery(() => db.project.get(PROJECT_KEY).catch(() => undefined));
   const archive = pending?.archive;
   const origin = pending?.origin;
+  // A transfer until its archive arrives, which has the origin of its sender.
+  const transfer = pending !== null && (origin !== undefined || !archive);
   const adopted =
     archive && project
       ? adoptedFields(project, archive.data).map((field) => {
@@ -36,8 +38,8 @@ export function ImportDialog() {
         })
       : [];
   const counts = archive && {
-    annotations: Object.keys(archive.data.annotations).length,
-    documents: Object.keys(archive.data.documents).length,
+    annotations: t("quantity.annotation", { count: Object.keys(archive.data.annotations).length }),
+    documents: t("quantity.document", { count: Object.keys(archive.data.documents).length }),
   };
 
   const handleConfirm = () => {
@@ -46,17 +48,17 @@ export function ImportDialog() {
     }
 
     useView.setState({ importing: null });
-    (origin === undefined ? importArchive(archive) : acceptTransfer(archive, origin)).then(
-      showImported,
-      (error: unknown) => reportError(error, "header.importError"),
-    );
+    const loading = toast.loading(t("header.importing"));
+    (origin === undefined ? importArchive(archive) : acceptTransfer(archive, origin))
+      .then(showImported, (error: unknown) => reportError(error, "header.importError"))
+      .finally(() => toast.dismiss(loading));
   };
 
   const handleCancel = () => {
     useView.setState({ importing: null });
 
-    if (origin !== undefined) {
-      rejectTransfer(origin);
+    if (transfer) {
+      rejectTransfer();
       toast.info(t("transfer.cancelled"));
     }
   };
@@ -70,13 +72,11 @@ export function ImportDialog() {
     >
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>
-            {t(origin || !archive ? "transfer.title" : "common.import")}
-          </AlertDialogTitle>
+          <AlertDialogTitle>{t(transfer ? "transfer.title" : "common.import")}</AlertDialogTitle>
           {archive ? (
             <AlertDialogDescription className="space-y-2">
               <span className="block">
-                {origin
+                {origin !== undefined
                   ? t("transfer.description", { origin, ...counts })
                   : t("header.importConfirm", counts ?? {})}
               </span>

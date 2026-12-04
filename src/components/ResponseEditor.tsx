@@ -1,11 +1,13 @@
 import { MessageSquare, Trash2, TriangleAlert } from "lucide-react";
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { AddButtons, ChoiceToggle, useChoiceOptions } from "@/components/choices";
-import { FieldError } from "@/components/FieldError";
+import { FormField } from "@/components/FormField";
+import { FieldError } from "@/components/ui/field";
 import { IconButton } from "@/components/IconButton";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import type { AnnotationDraft } from "@/lib/annotation";
 import { fieldError, type FieldIssue } from "@/lib/errors";
 import {
   isKeyFactInResponse,
@@ -19,7 +21,7 @@ import { cn } from "cn";
 interface ResponseEditorProps {
   response: string;
   keyFacts: KeyFact[];
-  onChange: (value: { response: string; keyFacts: KeyFact[] }) => void;
+  onChange: (changes: Partial<Pick<AnnotationDraft, "response" | "keyFacts">>) => void;
   /** Validation messages with their paths, such as `["keyFacts", 0, "text"]`. */
   errors: readonly FieldIssue[];
 }
@@ -31,9 +33,13 @@ export function ResponseEditor({ response, keyFacts, onChange, errors }: Respons
   const [selected, setSelected] = useState("");
   const importanceOptions = useChoiceOptions(KEY_FACT_IMPORTANCES, "keyFactImportances");
 
-  const setKeyFacts = (next: KeyFact[]) => onChange({ response, keyFacts: next });
+  const setKeyFacts = (next: KeyFact[]) => onChange({ keyFacts: next });
 
   const addKeyFact = (importance: KeyFactImportance) => {
+    if (keyFacts.some((fact) => fact.text === selected)) {
+      toast.info(t("response.keyFactUpdated"));
+    }
+
     setKeyFacts(withKeyFactImportance(keyFacts, selected, importance));
     // Collapse the selection so that typing afterwards does not replace the key fact.
     textarea.current?.setSelectionRange(
@@ -45,33 +51,35 @@ export function ResponseEditor({ response, keyFacts, onChange, errors }: Respons
 
   return (
     <div className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor="response" className="flex items-center gap-2">
-          <MessageSquare className="size-4" />
-          {t("response.label")} *
-        </Label>
-        <p className="text-sm text-muted-foreground">{t("response.description")}</p>
-        <Textarea
-          ref={textarea}
-          id="response"
-          value={response}
-          onChange={(e) => onChange({ response: e.target.value, keyFacts })}
-          onSelect={({ currentTarget: { value, selectionStart, selectionEnd } }) =>
-            setSelected(value.slice(selectionStart, selectionEnd).trim())
-          }
-          placeholder={t("response.placeholder")}
-          rows={6}
-          className="min-h-36"
-          aria-invalid={!!fieldError(errors, "response")}
-        />
-        <FieldError message={fieldError(errors, "response")} />
-      </div>
+      <FormField
+        id="response"
+        label={t("response.label")}
+        icon={MessageSquare}
+        required
+        description={t("response.description")}
+        error={fieldError(errors, "response")}
+      >
+        {(control) => (
+          <Textarea
+            {...control}
+            ref={textarea}
+            value={response}
+            onChange={(e) => onChange({ response: e.target.value })}
+            onSelect={({ currentTarget: { value, selectionStart, selectionEnd } }) =>
+              setSelected(value.slice(selectionStart, selectionEnd).trim())
+            }
+            placeholder={t("response.placeholder")}
+            rows={6}
+            className="min-h-36"
+          />
+        )}
+      </FormField>
 
-      <div className="space-y-2">
-        <Label>{t("response.keyFacts")}</Label>
-        <p className="text-sm text-muted-foreground">
-          {response ? t("response.keyFactsDescription") : t("response.emptyHint")}
-        </p>
+      <FormField
+        id="key-facts"
+        label={t("response.keyFacts")}
+        description={response ? t("response.keyFactsDescription") : t("response.emptyHint")}
+      >
         <div className="flex flex-wrap gap-2">
           <AddButtons options={importanceOptions} disabled={!selected} onAdd={addKeyFact} />
         </div>
@@ -95,6 +103,7 @@ export function ResponseEditor({ response, keyFacts, onChange, errors }: Respons
                     <ChoiceToggle
                       options={importanceOptions}
                       value={fact.importance}
+                      aria-label={t("response.importance")}
                       onChange={(importance) =>
                         setKeyFacts(withKeyFactImportance(keyFacts, fact.text, importance))
                       }
@@ -112,15 +121,15 @@ export function ResponseEditor({ response, keyFacts, onChange, errors }: Respons
                       {t("response.staleKeyFact")}
                     </p>
                   )}
-                  <FieldError
-                    message={stale ? undefined : fieldError(errors, "keyFacts", i, "text")}
-                  />
+                  <FieldError>
+                    {stale ? undefined : fieldError(errors, "keyFacts", i, "text")}
+                  </FieldError>
                 </li>
               );
             })}
           </ul>
         )}
-      </div>
+      </FormField>
     </div>
   );
 }

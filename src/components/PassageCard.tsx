@@ -3,7 +3,7 @@ import type { TFunction } from "i18next";
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { GRADE_TONES, GradePicker } from "@/components/choices";
-import { FieldError } from "@/components/FieldError";
+import { FieldError } from "@/components/ui/field";
 import { IconButton } from "@/components/IconButton";
 import { LocationEditor, useLocationDraft } from "@/components/LocationEditor";
 import { Badge } from "@/components/ui/badge";
@@ -121,6 +121,7 @@ function PassageCard({
           <div className="flex gap-1">
             <IconButton
               label={t("location.edit")}
+              aria-expanded={location.draft !== null}
               onClick={() =>
                 location.reset(location.draft ? null : locationDraft(passage.location))
               }
@@ -160,7 +161,7 @@ function PassageCard({
       <blockquote className="line-clamp-4 border-l-2 pl-3 text-sm wrap-break-word whitespace-pre-wrap text-muted-foreground">
         {passage.text}
       </blockquote>
-      <FieldError message={error} />
+      <FieldError>{error}</FieldError>
     </div>
   );
 }

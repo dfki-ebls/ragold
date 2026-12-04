@@ -1,5 +1,7 @@
 import { Plus } from "lucide-react";
+import type { AriaAttributes } from "react";
 import { useTranslation } from "react-i18next";
+import type { ControlProps } from "@/components/FormField";
 import { Button } from "@/components/ui/button";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -54,7 +56,11 @@ function toneOf<T extends string>(tones: Tones<T> | undefined, value: T) {
   return tones && `${TONED} ${tones[value]}`;
 }
 
-interface ChoiceProps<T extends string> {
+/** Accessible name and state of a group, such as the props of a `FormField` control. */
+type GroupAria = Partial<Omit<ControlProps, "id">> & Pick<AriaAttributes, "aria-label">;
+
+interface ChoiceProps<T extends string> extends GroupAria {
+  id?: string;
   options: readonly ChoiceOption<T>[];
   /** Nothing is selected until the user picks an option. */
   value: T | null;
@@ -69,6 +75,8 @@ export function ChoiceCards<T extends string>({
   onChange,
   className,
   italic,
+  "aria-invalid": invalid,
+  ...aria
 }: ChoiceProps<T> & {
   id: string;
   className?: string;
@@ -77,12 +85,14 @@ export function ChoiceCards<T extends string>({
 }) {
   return (
     <RadioGroup
+      id={id}
       value={value}
       onValueChange={(next) => {
         const option = optionOf(options, next);
         if (option) onChange(option.value);
       }}
       className={cn("grid-cols-1 gap-2", className)}
+      {...aria}
     >
       {options.map((option) => (
         <label
@@ -90,7 +100,12 @@ export function ChoiceCards<T extends string>({
           htmlFor={`${id}-${option.value}`}
           className="flex cursor-pointer items-start gap-3 rounded-2xl border p-3 transition-colors hover:border-primary/50 has-data-checked:border-primary has-data-checked:bg-primary/5"
         >
-          <RadioGroupItem id={`${id}-${option.value}`} value={option.value} className="mt-0.5" />
+          <RadioGroupItem
+            id={`${id}-${option.value}`}
+            value={option.value}
+            className="mt-0.5"
+            aria-invalid={invalid}
+          />
           <span className="space-y-0.5">
             <span className="block text-sm font-medium">{option.label}</span>
             <span className={cn("block text-xs text-muted-foreground", italic && "italic")}>
@@ -110,6 +125,7 @@ export function ChoiceToggle<T extends string>({
   onChange,
   className,
   tones,
+  ...aria
 }: ChoiceProps<T> & { className?: string; tones?: Tones<T> }) {
   return (
     // Shrinks with truncated labels where its container is too narrow.
@@ -123,6 +139,7 @@ export function ChoiceToggle<T extends string>({
         if (option) onChange(option.value);
       }}
       className={cn("max-w-full", className)}
+      {...aria}
     >
       {options.map((option) => (
         <ToggleGroupItem
@@ -142,11 +159,9 @@ export function GradePicker({
   value,
   onChange,
   className,
-}: {
-  value: PassageGrade | null;
-  onChange: (grade: PassageGrade) => void;
-  className?: string;
-}) {
+  ...aria
+}: Omit<ChoiceProps<PassageGrade>, "options"> & { className?: string }) {
+  const { t } = useTranslation();
   const options = useChoiceOptions(PASSAGE_GRADES, "passageGrades");
 
   return (
@@ -156,6 +171,8 @@ export function GradePicker({
       onChange={onChange}
       className={className}
       tones={GRADE_TONES}
+      aria-label={t("passages.grade")}
+      {...aria}
     />
   );
 }

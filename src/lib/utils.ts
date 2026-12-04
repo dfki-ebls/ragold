@@ -1,5 +1,3 @@
-import dayjs from "dayjs";
-
 /** Bytes of a megabyte, the unit of the size limits. */
 export const MEGABYTE = 1024 * 1024;
 
@@ -26,9 +24,9 @@ export function downloadBlob(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-/** Short local date and time of an ISO timestamp. */
-export function formatTimestamp(timestamp: string): string {
-  return dayjs(timestamp).format("YYYY-MM-DD HH:mm");
+/** Whether a drag carries files, such as from the file manager. */
+export function carriesFiles(transfer: DataTransfer | null): boolean {
+  return transfer?.types.includes("Files") ?? false;
 }
 
 /** Lowercase hex SHA-256 digest. */

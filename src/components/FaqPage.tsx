@@ -1,8 +1,8 @@
-import Markdown from "react-markdown";
+import { useTranslation } from "react-i18next";
+import Markdown, { type Components } from "react-markdown";
 import { Card, CardContent } from "@/components/ui/card";
 import faqDe from "@/content/de/faq.md?raw";
 import faqEn from "@/content/en/faq.md?raw";
-import { useTranslation } from "react-i18next";
 
 const contactInfo = import.meta.env.VITE_CONTACT_INFO;
 
@@ -11,18 +11,24 @@ const faqContent: Record<string, string> = {
   de: faqDe,
 };
 
-export function FaqPage() {
+/** Links open in a new tab, so that leaving the page does not lose unsaved changes. */
+const components: Components = {
+  a: ({ href, children }) => (
+    <a href={href} target="_blank" rel="noreferrer">
+      {children}
+    </a>
+  ),
+};
+
+export default function FaqPage() {
   const { t, i18n } = useTranslation();
-  const raw = faqContent[i18n.language] ?? faqContent.en;
-  const content = raw.replace(
-    "{{CONTACT_NOTE}}",
-    contactInfo ? `${t("faq.contact")} ${contactInfo}.` : "",
-  );
+  const content = faqContent[i18n.language] ?? faqContent.en;
 
   return (
     <Card>
       <CardContent className="pt-6 prose dark:prose-invert max-w-none">
-        <Markdown>{content}</Markdown>
+        <Markdown components={components}>{content}</Markdown>
+        {contactInfo && <p>{t("faq.contact", { contact: contactInfo })}</p>}
       </CardContent>
     </Card>
   );

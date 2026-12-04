@@ -1,4 +1,4 @@
-import type { TranslationKeys } from "./en";
+import type { TranslationKeys } from "@/i18n/locales/en";
 
 export const de: TranslationKeys = {
   common: {
@@ -9,37 +9,48 @@ export const de: TranslationKeys = {
     remove: "Entfernen",
     copy: "Kopieren",
     download: "Herunterladen",
-    confirm: "Bestätigen",
-    reset: "Reset",
+    reset: "Zurücksetzen",
     import: "Import",
     export: "Export",
+    exportData: "Daten exportieren",
     add: "Hinzufügen",
     update: "Aktualisieren",
     done: "Fertig",
     apply: "Übernehmen",
     search: "Suchen...",
     noMatches: "Nichts passt zur Suche.",
-    clickAgain: "Nochmal klicken",
-    lastEdited: "Bearbeitet {{date}}",
+    lastEdited: "Bearbeitet {{date, timestamp}}",
     origin: "Erstellt mit {{system}}",
+  },
+  quantity: {
+    annotation_one: "{{count}} Annotation",
+    annotation_other: "{{count}} Annotationen",
+    document_one: "{{count}} Dokument",
+    document_other: "{{count}} Dokumente",
+    passage_one: "{{count}} Passage",
+    passage_other: "{{count}} Passagen",
   },
   header: {
     title: "RAGold",
     importTooltip:
       "Fügt Annotationen und Dokumente aus einer Zip-Datei zum aktuellen Projekt hinzu",
-    importConfirm:
-      "{{annotations}} Annotation(en) und {{documents}} Dokument(e) aus dem Archiv importieren?",
+    importConfirm: "{{annotations}} und {{documents}} aus dem Archiv importieren?",
     importMerge:
-      "Einträge mit derselben ID werden ersetzt, außer wenn der hiesige später bearbeitet wurde, und ein Dokument behält seine Datei.",
+      "Einträge mit derselben ID werden ersetzt, außer wenn der lokale Eintrag später bearbeitet wurde, und ein Dokument behält seine Datei.",
     importAdopt: 'Das leere Feld {{field}} wird mit "{{value}}" gefüllt.',
     exportTooltip: "Exportiert Annotationen und Dokumente als Zip",
     exportDisabledMeta: "Autor und Projekt müssen ausgefüllt sein",
     exportDisabledEmpty: "Keine Annotationen vorhanden",
     resetTooltip: "Setzt die App auf den Ausgangszustand zurück",
+    resetTitle: "App zurücksetzen?",
+    resetConfirm:
+      "Alle in diesem Browser gespeicherten Annotationen, Dokumente und Einstellungen werden gelöscht. Exportieren Sie sie vorher, um sie zu behalten.",
+    switchLanguage: "Auf {{language}} wechseln",
+    importing: "Import läuft...",
     importSuccess:
       "Import abgeschlossen. Annotationen: {{annotations.added}} hinzugefügt, {{annotations.updated}} aktualisiert, {{annotations.skipped}} beibehalten, da hier später bearbeitet. Dokumente: {{documents.added}} hinzugefügt, {{documents.updated}} aktualisiert, {{documents.skipped}} beibehalten, da hier später bearbeitet.",
     importConflicts:
-      "Diese Dokumente wurden ausgelassen, da sich ihre Datei vom hiesigen Dokument mit derselben ID unterscheidet: {{names}}",
+      "Diese Dokumente wurden ausgelassen, da sich ihre Datei vom lokalen Dokument mit derselben ID unterscheidet: {{names}}",
     importError: "Import fehlgeschlagen: {{message}}",
     exportUnsavedWarning:
       "Es gibt ungespeicherte Formularänderungen, die nicht im Export enthalten sein werden.",
@@ -56,7 +67,7 @@ export const de: TranslationKeys = {
     notes: "Anmerkungen (optional)",
     notesPlaceholder: "Optionale Anmerkungen zu diesem Datensatz...",
     language: "Sprache der Inhalte (optional)",
-    languagePlaceholder: "Sprachkürzel wie de, en oder de-AT",
+    languagePlaceholder: "z. B. de, en-US",
     languageInvalid: "Geben Sie ein Sprachkürzel wie de, en oder de-AT ein.",
     metadata: "Metadaten",
   },
@@ -66,6 +77,7 @@ export const de: TranslationKeys = {
     guide: "Anleitung",
   },
   form: {
+    discard: "Verwerfen",
     unsavedChangesTitle: "Ungespeicherte Änderungen",
     unsavedChanges:
       "Es gibt ungespeicherte Änderungen, die verloren gehen. Möchten Sie fortfahren?",
@@ -162,7 +174,7 @@ export const de: TranslationKeys = {
       description: "Ohne diesen Fakt ist die Antwort unvollständig.",
     },
     nice: {
-      label: "Sollte erwähnt werden",
+      label: "Kann erwähnt werden",
       description: "Verbessert die Antwort, ist aber optional.",
     },
   },
@@ -170,12 +182,12 @@ export const de: TranslationKeys = {
     unanswerableWithNeeded:
       "Die Frage ist als nicht beantwortbar markiert, aber einige Passagen sind als notwendig markiert.",
     answerableWithoutNeeded:
-      "Die Frage ist als ganz oder teilweise beantwortbar markiert, aber noch keine Passage ist als notwendig markiert.",
+      "Die Frage ist als vollständig oder teilweise beantwortbar markiert, aber noch keine Passage ist als notwendig markiert.",
   },
   transfer: {
-    title: "Import aus einer anderen Anwendung",
+    title: "Import aus einer anderen App",
     description:
-      "{{origin}} möchte {{annotations}} Annotation(en) und {{documents}} Dokument(e) zum aktuellen Projekt hinzufügen.",
+      "{{origin}} möchte {{annotations}} und {{documents}} zum aktuellen Projekt hinzufügen.",
     receiving:
       "Die Übertragung wird empfangen. Große Dokumente können eine Minute dauern, lassen Sie den sendenden Tab geöffnet.",
     cancelled: "Import abgebrochen.",
@@ -193,16 +205,17 @@ export const de: TranslationKeys = {
     notes: "Anmerkungen (optional)",
     notesDescription:
       "Besonderheiten wie mehrdeutige Begriffe, Zeitabhängigkeit oder ungewöhnliche Formulierungen.",
-    notesPlaceholder: "Optionale Hinweise...",
+    notesPlaceholder: "Optionale Anmerkungen...",
     library: "Annotationsbibliothek ({{count}})",
     empty: "Noch keine Annotationen vorhanden.",
     emptyHint: "Erstellen Sie über das Formular oben eine Annotation.",
     showDetails: "Details anzeigen",
-    hideDetails: "Weniger anzeigen",
-    created: "Erstellt",
-    updated: "Zuletzt aktualisiert",
+    hideDetails: "Details ausblenden",
+    created: "Erstellt {{date, timestamp}}",
     createSuccess: "Annotation erstellt.",
     updateSuccess: "Annotation aktualisiert.",
+    deleteTitle: "Annotation löschen?",
+    deleteDescription: 'Die Annotation "{{query}}" wird gelöscht.',
     deleteSuccess: "Annotation gelöscht.",
     copySuccess: "Annotation als JSON in die Zwischenablage kopiert.",
     copyError: "Kopieren in die Zwischenablage fehlgeschlagen.",
@@ -222,7 +235,7 @@ export const de: TranslationKeys = {
     updated: "Diese Passage war bereits vorhanden, ihre Einstufung wurde aktualisiert.",
     dialogTitle: "Passagen hinzufügen",
     dialogDescription:
-      "Markieren Sie Text im Dokument und fügen Sie ihn mit dem Button seiner Einstufung hinzu. Hinzugefügte Passagen sind nach Einstufung hervorgehoben und neben dem Dokument aufgelistet.",
+      "Markieren Sie Text im Dokument und fügen Sie ihn mit der Schaltfläche seiner Einstufung hinzu. Hinzugefügte Passagen sind nach Einstufung hervorgehoben und neben dem Dokument aufgelistet.",
     document: "Dokument",
     searchDocuments: "Dokumente durchsuchen...",
     noMatch: "Kein passendes Dokument.",
@@ -237,6 +250,8 @@ export const de: TranslationKeys = {
     manualText: "Text der Passage",
     manualTextPlaceholder: "Text aus dem Dokument einfügen...",
     manualAdd: "Passage hinzufügen",
+    manualIncomplete: "Geben Sie zuerst den Passagentext ein und wählen Sie eine Einstufung.",
+    grade: "Einstufung",
   },
   response: {
     label: "Ideale Antwort",
@@ -247,8 +262,10 @@ export const de: TranslationKeys = {
     keyFacts: "Kernaussagen",
     keyFactsDescription: "Die Teile der Antwort, die eine gute Antwort enthalten muss.",
     noKeyFacts: "Noch keine Kernaussagen.",
+    importance: "Wichtigkeit",
+    keyFactUpdated: "Diese Kernaussage war bereits vorhanden, ihre Wichtigkeit wurde aktualisiert.",
     staleKeyFact:
-      "Kommt in der Antwort nicht mehr vor. Markieren Sie sie in der Antwort neu und entfernen Sie diese.",
+      "Kommt in der Antwort nicht mehr vor. Markieren Sie sie in der Antwort neu und entfernen Sie diese Kernaussage.",
   },
   absences: {
     missing: {
@@ -292,40 +309,46 @@ export const de: TranslationKeys = {
       "Dieser Dateityp kann hier nicht angezeigt werden. Öffnen Sie die Datei und geben Sie Passagen unten von Hand ein.",
     openFile: "Datei öffnen",
     image:
-      "Bilder können nicht markiert werden. Beschreiben oder übertragen Sie die relevante Stelle unten von Hand.",
+      "Bilder können nicht markiert werden. Beschreiben Sie die relevante Stelle oder tippen Sie sie unten von Hand ab.",
     notFound: "Die Datei fehlt in diesem Browser.",
   },
   invalid: {
-    title: "{{count}} gespeicherte(r) Eintrag/Einträge entsprechen nicht dem Format",
+    title_one: "{{count}} gespeicherter Eintrag entspricht nicht dem Format",
+    title_other: "{{count}} gespeicherte Einträge entsprechen nicht dem Format",
     description:
       "Sie bleiben ausgeblendet, bis sie entfernt werden. Exportieren Sie die Daten, um sie zu behalten, korrigieren Sie sie in der annotations.json und importieren Sie das Archiv erneut.",
     remove: "Ungültige Einträge entfernen",
+    removeTitle: "Ungültige Einträge entfernen?",
+    removeConfirm_one:
+      "{{count}} gespeicherter Eintrag wird endgültig gelöscht. Exportieren Sie die Daten vorher, um ihn zu behalten.",
+    removeConfirm_other:
+      "{{count}} gespeicherte Einträge werden endgültig gelöscht. Exportieren Sie die Daten vorher, um sie zu behalten.",
   },
-
   errorBoundary: {
     title: "Etwas ist schiefgelaufen",
     description:
       "Ein unerwarteter Fehler ist aufgetreten. Sie können Ihre Daten exportieren, bevor Sie die App zurücksetzen.",
-    exportButton: "Daten exportieren",
-    exportSuccess: "Daten erfolgreich exportiert.",
-    exportFailed: "Export fehlgeschlagen.",
     resetButton: "App zurücksetzen",
-    resetConfirm: "Zurücksetzen bestätigen",
+    reloadButton: "Neu laden",
+    resetConfirm: "Alle gespeicherten Daten löschen und die App neu laden?",
     resetDescription: "Das Zurücksetzen löscht alle gespeicherten Daten und lädt die App neu.",
   },
   faq: {
-    contact: "Senden Sie die exportierte Datei an",
+    contact: "Bei Fragen oder fertigen Datensätzen wenden Sie sich an {{contact}}.",
   },
   documentManager: {
     titleNew: "Dokumente hinzufügen",
+    namePlaceholder: "z. B. Mitarbeiterhandbuch",
+    uploading: "Wird hochgeladen...",
     titleEdit: "Dokument bearbeiten",
-    dropzoneLabel: "Dateien hierher ziehen oder klicken zum Auswählen",
+    dropzoneLabel: "Dateien hierher ziehen oder zum Auswählen klicken",
     dropzoneHint: "Beliebiger Dateityp, max. {{max}} MB pro Datei. Mehrere Dateien möglich.",
-    dropzoneHintAttach: "Datei zum Anhängen hierher ziehen oder klicken zum Auswählen.",
+    dropzoneHintAttach: "Datei zum Anhängen hierher ziehen oder zum Auswählen klicken.",
     library: "Dokumentbibliothek ({{count}})",
     empty: "Noch keine Dokumente vorhanden.",
     emptyHint: "Laden Sie Dokumente über den Bereich oben hoch.",
-    uploadSuccess: "{{count}} Dokument(e) hochgeladen.",
+    uploadSuccess_one: "{{count}} Dokument hochgeladen.",
+    uploadSuccess_other: "{{count}} Dokumente hochgeladen.",
     duplicate:
       '"{{name}}" hat denselben Inhalt wie "{{existing}}" und wurde nicht erneut hinzugefügt.',
     saved: "Dokument gespeichert.",
@@ -339,7 +362,7 @@ export const de: TranslationKeys = {
     deleteTitle: "Dokument löschen?",
     deleteUnused: '"{{name}}" wird von keiner Passage verwendet und wird gelöscht.',
     deleteUsed:
-      '"{{name}}" wird von {{passages}} Passage(n) in {{annotations}} Annotation(en) verwendet. Beim Löschen des Dokuments werden auch diese Passagen entfernt.',
+      '"{{name}}" wird von {{passages}} in {{annotations}} verwendet. Beim Löschen des Dokuments werden auch seine Passagen entfernt.',
     downloadError: "Datei nicht gefunden.",
     name: "Name",
     url: "Link (optional)",
@@ -347,6 +370,7 @@ export const de: TranslationKeys = {
     notesPlaceholder: "Optionale Anmerkungen zu diesem Dokument...",
     fingerprint: "Fingerabdruck {{hash}}",
     fingerprintHint: "SHA-256-Prüfsumme, identische Dateien haben denselben Fingerabdruck",
-    usage: "Von {{count}} Passage(n) verwendet",
+    usage_one: "Von {{count}} Passage verwendet",
+    usage_other: "Von {{count}} Passagen verwendet",
   },
 };

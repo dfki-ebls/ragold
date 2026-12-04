@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FieldError } from "@/components/FieldError";
+import { FieldError } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { issueText } from "@/lib/errors";
@@ -112,7 +112,7 @@ export function LocationEditor({ id, draft, onChange, error, onSubmit }: Locatio
         )}
         {draft.type === "heading" && field("text", "min-w-48 flex-1")}
       </div>
-      <FieldError message={error} />
+      <FieldError>{error}</FieldError>
     </div>
   );
 }

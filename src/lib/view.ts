@@ -2,9 +2,19 @@ import { toast } from "sonner";
 import { create } from "zustand";
 import i18n from "@/i18n";
 import type { AnnotationDraft } from "@/lib/annotation";
+import { exportRawArchive } from "@/lib/archive";
 import { describeError } from "@/lib/errors";
 import type { Annotation, Document } from "@/lib/schema";
-import { type Archive, type ImportResult, useAnnotations, useDocuments } from "@/lib/store";
+import {
+  type Archive,
+  countAnnotations,
+  deleteAnnotation,
+  deleteDocument,
+  type ImportResult,
+  useAnnotations,
+  useDocuments,
+} from "@/lib/store";
+import { carriesFiles } from "@/lib/utils";
 
 /** Fields of a document as edited in its form. */
 export interface DocumentDraft {
@@ -34,11 +44,13 @@ interface Editing<T> {
   draft: T | null;
 }
 
+export type Tab = "guide" | "documents" | "annotations";
+
 interface View {
-  tab: string;
+  tab: Tab;
   editing: { [T in Editable]: Editing<Drafts[T]> };
-  /** Record to load once the user agrees to discard unsaved form changes. */
-  pending: { table: Editable; id: string } | null;
+  /** Record to load, or an empty form for a null id, once the user agrees to discard unsaved changes. */
+  pending: { table: Editable; id: string | null } | null;
   /**
    * Archive that awaits the confirmation of its import, sent by the app at `origin` if it is a transfer,
    * null while the archive of a transfer is still received, which takes a while for a large one.
@@ -56,6 +68,13 @@ export const useView = create<View>(() => ({
   pending: null,
   importing: null,
 }));
+
+/** Show the annotations if there are any, run once the data is open and before the page shows it. */
+export async function openInitialTab(): Promise<void> {
+  if ((await countAnnotations()) > 0) {
+    useView.setState({ tab: "annotations" });
+  }
+}
 
 /** Element id of the tabs, which loading a record brings into view. */
 export const TABS_ID = "tabs";
@@ -98,7 +117,16 @@ export function useEditor<T extends Editable>(
     }));
   };
 
-  return { id, record, draft: draft ?? base, change, close: () => loadRecord(table, null) };
+  return {
+    id,
+    record,
+    draft: draft ?? base,
+    change,
+    /** Close the form after saving. */
+    close: () => loadRecord(table, null),
+    /** Close the form, after a confirmation if that discards unsaved changes. */
+    cancel: () => editRecord(table, null),
+  };
 }
 
 /** Load a record into the form of its table, or an empty form for null, discarding unsaved changes. */
@@ -114,11 +142,49 @@ export function loadRecord(table: Editable, id: string | null): void {
 }
 
 /** Load a record into the form of its table, after a confirmation if that discards unsaved changes. */
-export function editRecord(table: Editable, id: string): void {
+export function editRecord(table: Editable, id: string | null): void {
   if (useView.getState().editing[table].draft === null) {
     loadRecord(table, id);
   } else {
     useView.setState({ pending: { table, id } });
+  }
+}
+
+const deleters = { annotations: deleteAnnotation, documents: deleteDocument } as const;
+
+const deleted = {
+  annotations: "annotationManager.deleteSuccess",
+  documents: "documentManager.deleteSuccess",
+} as const;
+
+/** Delete a record and close its form, which would otherwise create it again, and report the outcome. */
+export function removeRecord(table: Editable, id: string): void {
+  deleters[table](id).then(
+    () => {
+      if (useView.getState().editing[table].id === id) {
+        loadRecord(table, null);
+      }
+
+      toast.success(i18n.t(deleted[table]));
+    },
+    (error: unknown) => reportError(error),
+  );
+}
+
+/** Keep unsaved changes from being lost by leaving the page or by a file dropped outside a drop zone. */
+export function protectDrafts(): void {
+  window.addEventListener("beforeunload", (event) => {
+    if (hasDrafts()) {
+      event.preventDefault();
+    }
+  });
+
+  for (const type of ["dragover", "drop"] as const) {
+    window.addEventListener(type, (event) => {
+      if (carriesFiles(event.dataTransfer)) {
+        event.preventDefault();
+      }
+    });
   }
 }
 
@@ -129,6 +195,14 @@ export function reportError(
 ): void {
   const message = describeError(error, i18n.t);
   toast.error(key ? i18n.t(key, { message }) : message);
+}
+
+/** Download everything stored as is, and report the outcome. */
+export function exportRawData(): void {
+  exportRawArchive().then(
+    () => toast.success(i18n.t("header.exportSuccess")),
+    (error: unknown) => reportError(error, "header.exportError"),
+  );
 }
 
 /** Report an import, and load a single imported annotation into the form, larger imports stay in the library. */

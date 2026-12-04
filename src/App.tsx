@@ -1,33 +1,34 @@
-import { Suspense, use } from "react";
+import { lazy, Suspense, use } from "react";
 import { useTranslation } from "react-i18next";
 import { AnnotationManager } from "@/components/AnnotationManager";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DocumentManager } from "@/components/DocumentManager";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
-import { FaqPage } from "@/components/FaqPage";
 import Header from "@/components/Header";
 import { ImportDialog } from "@/components/ImportDialog";
 import { InvalidRecords } from "@/components/InvalidRecords";
 import { MetadataManager } from "@/components/MetadataManager";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAnnotations, useDocuments } from "@/lib/store";
-import { loadRecord, TABS_ID, useView } from "@/lib/view";
+import { loadRecord, type Tab, TABS_ID, useView } from "@/lib/view";
+
+const FaqPage = lazy(() => import("@/components/FaqPage"));
+
+function Loading() {
+  return (
+    <div className="flex justify-center p-8">
+      <Spinner className="size-6 text-muted-foreground" />
+    </div>
+  );
+}
 
 /** The page once the stored data is open, or a recovery screen if that or rendering fails. */
 export default function App({ opening }: { opening: Promise<void> }) {
   return (
     <>
       <ErrorBoundary>
-        <Suspense>
+        <Suspense fallback={<Loading />}>
           <Main opening={opening} />
         </Suspense>
       </ErrorBoundary>
@@ -42,6 +43,7 @@ function Main({ opening }: { opening: Promise<void> }) {
   const { t } = useTranslation();
   const annotations = useAnnotations();
   const documents = useDocuments();
+  const annotationCount = Object.keys(annotations).length;
   const activeTab = useView((s) => s.tab);
 
   return (
@@ -51,20 +53,25 @@ function Main({ opening }: { opening: Promise<void> }) {
         <InvalidRecords />
         <MetadataManager />
 
-        <Tabs value={activeTab} onValueChange={(tab: string) => useView.setState({ tab })}>
-          <TabsList id={TABS_ID} className="mb-4 flex w-fit flex-wrap gap-1 h-auto mx-auto">
+        <Tabs value={activeTab} onValueChange={(tab: Tab) => useView.setState({ tab })}>
+          <TabsList
+            id={TABS_ID}
+            className="mb-4 mx-auto flex w-fit max-w-full justify-start overflow-x-auto scroll-mt-24"
+          >
             <TabsTrigger value="guide">{t("tabs.guide")}</TabsTrigger>
             <TabsTrigger value="documents">
               {t("tabs.documents", { count: Object.keys(documents).length })}
             </TabsTrigger>
             <TabsTrigger value="annotations">
-              {t("tabs.annotations", { count: Object.keys(annotations).length })}
+              {t("tabs.annotations", { count: annotationCount })}
             </TabsTrigger>
           </TabsList>
 
           {/* Kept mounted, so that switching tabs keeps the state of the forms such as their errors. */}
           <TabsContent value="guide" keepMounted>
-            <FaqPage />
+            <Suspense fallback={<Loading />}>
+              <FaqPage />
+            </Suspense>
           </TabsContent>
 
           <TabsContent value="documents" keepMounted>
@@ -81,33 +88,18 @@ function Main({ opening }: { opening: Promise<void> }) {
   );
 }
 
-/** Confirmation of loading a record into a form with unsaved changes. */
+/** Confirmation of discarding the unsaved changes of a form. */
 function UnsavedChangesDialog() {
   const { t } = useTranslation();
-  const pending = useView((s) => s.pending);
 
   return (
-    <AlertDialog
-      open={pending !== null}
-      onOpenChange={(open) => {
-        if (!open) useView.setState({ pending: null });
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{t("form.unsavedChangesTitle")}</AlertDialogTitle>
-          <AlertDialogDescription>{t("form.unsavedChanges")}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-          <AlertDialogAction
-            variant="destructive"
-            onClick={() => pending && loadRecord(pending.table, pending.id)}
-          >
-            {t("common.confirm")}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <ConfirmDialog
+      target={useView((s) => s.pending)}
+      title={t("form.unsavedChangesTitle")}
+      description={t("form.unsavedChanges")}
+      action={t("form.discard")}
+      onConfirm={({ table, id }) => loadRecord(table, id)}
+      onClose={() => useView.setState({ pending: null })}
+    />
   );
 }

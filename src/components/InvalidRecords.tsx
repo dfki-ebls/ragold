@@ -1,32 +1,22 @@
 import { Download, TriangleAlert, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { exportRawArchive } from "@/lib/archive";
 import { issueLine } from "@/lib/errors";
 import { deleteInvalid, useInvalid } from "@/lib/store";
-import { useConfirmAction } from "@/lib/useConfirmAction";
-import { reportError } from "@/lib/view";
+import { exportRawData, reportError } from "@/lib/view";
 
 /** Stored records that did not match the format on startup, kept aside until they are removed. */
 export function InvalidRecords() {
   const { t } = useTranslation();
   const invalid = useInvalid();
-  const { isConfirming, confirm } = useConfirmAction();
+  const [removing, setRemoving] = useState(false);
 
   if (invalid.length === 0) {
     return null;
   }
-
-  const handleExport = () => {
-    exportRawArchive().catch((error: unknown) => reportError(error, "header.exportError"));
-  };
-
-  const handleRemove = () => {
-    confirm("remove", () => {
-      deleteInvalid().catch((error: unknown) => reportError(error));
-    });
-  };
 
   return (
     <Alert variant="destructive" className="mb-4">
@@ -45,20 +35,24 @@ export function InvalidRecords() {
           ))}
         </ul>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={handleExport}>
+          <Button variant="outline" size="sm" onClick={exportRawData}>
             <Download />
-            {t("errorBoundary.exportButton")}
+            {t("common.exportData")}
           </Button>
-          <Button
-            variant={isConfirming("remove") ? "destructive" : "outline"}
-            size="sm"
-            onClick={handleRemove}
-          >
+          <Button variant="outline" size="sm" onClick={() => setRemoving(true)}>
             <Trash2 />
-            {isConfirming("remove") ? t("common.confirm") : t("invalid.remove")}
+            {t("invalid.remove")}
           </Button>
         </div>
       </AlertDescription>
+      <ConfirmDialog
+        target={removing || null}
+        title={t("invalid.removeTitle")}
+        description={t("invalid.removeConfirm", { count: invalid.length })}
+        action={t("common.remove")}
+        onConfirm={() => deleteInvalid().catch((error: unknown) => reportError(error))}
+        onClose={() => setRemoving(false)}
+      />
     </Alert>
   );
 }

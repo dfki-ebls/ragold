@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AnnotationForm } from "@/components/AnnotationForm";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { Library } from "@/components/Library";
 import { ListItem } from "@/components/ListItem";
@@ -11,10 +12,8 @@ import { PassageList } from "@/components/PassageCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { type Annotation, PASSAGE_GRADES } from "@/lib/schema";
-import { deleteAnnotation, useAnnotations } from "@/lib/store";
-import { useConfirmAction } from "@/lib/useConfirmAction";
-import { formatTimestamp } from "@/lib/utils";
-import { editRecord, reportError, useView } from "@/lib/view";
+import { useAnnotations } from "@/lib/store";
+import { editRecord, removeRecord, useView } from "@/lib/view";
 
 function DetailSection({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -27,17 +26,18 @@ function DetailSection({ label, children }: { label: string; children: React.Rea
 
 function AnnotationItem({
   annotation,
+  expanded,
+  onToggle,
   onEdit,
   onDelete,
-  deleteConfirm,
 }: {
   annotation: Annotation;
+  expanded: boolean;
+  onToggle: () => void;
   onEdit: () => void;
   onDelete: () => void;
-  deleteConfirm: boolean;
 }) {
   const { t } = useTranslation();
-  const [isExpanded, setIsExpanded] = useState(false);
   const counts = PASSAGE_GRADES.map((grade) => ({
     grade,
     count: annotation.passages.filter((p) => p.grade === grade).length,
@@ -50,7 +50,7 @@ function AnnotationItem({
       .catch(() => toast.error(t("annotationManager.copyError")));
   };
 
-  const details = isExpanded ? (
+  const details = expanded ? (
     <div className="space-y-4">
       {annotation.passages.length > 0 && (
         <DetailSection label={t("passages.label")}>
@@ -80,26 +80,15 @@ function AnnotationItem({
         </DetailSection>
       )}
       <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
-        <span>
-          {t("annotationManager.created")}: {formatTimestamp(annotation.createdAt)}
-        </span>
-        <span>
-          {t("annotationManager.updated")}: {formatTimestamp(annotation.updatedAt)}
-        </span>
+        <span>{t("annotationManager.created", { date: annotation.createdAt })}</span>
       </div>
     </div>
   ) : undefined;
 
   return (
-    <ListItem
-      onEdit={onEdit}
-      onDelete={onDelete}
-      onCopy={handleCopy}
-      deleteConfirm={deleteConfirm}
-      footer={details}
-    >
+    <ListItem onEdit={onEdit} onDelete={onDelete} onCopy={handleCopy} footer={details}>
       <div className="flex-1 min-w-0">
-        <div className={isExpanded ? "font-medium" : "font-medium line-clamp-2"}>
+        <div className={expanded ? "font-medium" : "font-medium line-clamp-2"}>
           {annotation.query}
         </div>
         <div className="flex items-center gap-2 mt-1 text-sm text-muted-foreground flex-wrap">
@@ -111,19 +100,18 @@ function AnnotationItem({
             </Badge>
           ))}
           <OriginBadge origin={annotation.origin} />
-          <span className="text-xs">
-            {t("common.lastEdited", { date: formatTimestamp(annotation.updatedAt) })}
-          </span>
+          <span className="text-xs">{t("common.lastEdited", { date: annotation.updatedAt })}</span>
         </div>
 
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => setIsExpanded(!isExpanded)}
+          onClick={onToggle}
+          aria-expanded={expanded}
           className="h-auto p-0 mt-2 text-muted-foreground hover:text-foreground"
         >
-          {isExpanded ? <ChevronUp /> : <ChevronDown />}
-          {isExpanded ? t("annotationManager.hideDetails") : t("annotationManager.showDetails")}
+          {expanded ? <ChevronUp /> : <ChevronDown />}
+          {expanded ? t("annotationManager.hideDetails") : t("annotationManager.showDetails")}
         </Button>
       </div>
     </ListItem>
@@ -133,27 +121,29 @@ function AnnotationItem({
 export function AnnotationManager() {
   const { t } = useTranslation();
   const annotations = useAnnotations();
-  const { isConfirming, confirm } = useConfirmAction();
   const editingId = useView((s) => s.editing.annotations.id);
-  const entries = Object.entries(annotations);
+  const [deleting, setDeleting] = useState<{ id: string; query: string } | null>(null);
+  // Kept here, since the virtualized list unmounts items that scroll out of view.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
 
-  const handleDelete = (id: string) => {
-    confirm(id, () => {
-      deleteAnnotation(id).then(
-        () => toast.success(t("annotationManager.deleteSuccess")),
-        (error: unknown) => reportError(error),
-      );
+  const toggle = (id: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+
+      if (!next.delete(id)) {
+        next.add(id);
+      }
+
+      return next;
     });
-  };
 
   return (
     <div className="space-y-6">
       <AnnotationForm key={editingId} />
       <Library
-        title={t("annotationManager.library", { count: entries.length })}
-        items={entries}
-        getKey={([id]) => id}
-        searchTexts={([, annotation]) => [annotation.query, annotation.response, annotation.notes]}
+        title={t("annotationManager.library", { count: Object.keys(annotations).length })}
+        records={annotations}
+        searchTexts={(annotation) => [annotation.query, annotation.response, annotation.notes]}
         estimateSize={110}
         empty={
           <EmptyState
@@ -162,15 +152,28 @@ export function AnnotationManager() {
           />
         }
       >
-        {([id, annotation]) => (
+        {(id, annotation) => (
           <AnnotationItem
             annotation={annotation}
+            expanded={expanded.has(id)}
+            onToggle={() => toggle(id)}
             onEdit={() => editRecord("annotations", id)}
-            onDelete={() => handleDelete(id)}
-            deleteConfirm={isConfirming(id)}
+            onDelete={() => setDeleting({ id, query: annotation.query })}
           />
         )}
       </Library>
+      <ConfirmDialog
+        target={deleting}
+        title={t("annotationManager.deleteTitle")}
+        description={({ query }) => (
+          <span className="line-clamp-3">
+            {t("annotationManager.deleteDescription", { query })}
+          </span>
+        )}
+        action={t("common.delete")}
+        onConfirm={({ id }) => removeRecord("annotations", id)}
+        onClose={() => setDeleting(null)}
+      />
     </div>
   );
 }

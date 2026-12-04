@@ -1,27 +1,18 @@
 import { FileText, Link, PenLine, StickyNote, Upload } from "lucide-react";
-import { useRef, useState, useTransition } from "react";
+import { type FormEvent, useRef, useState, useTransition } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
-import { FieldError } from "@/components/FieldError";
+import { FormField } from "@/components/FormField";
 import { Library } from "@/components/Library";
 import { ListItem } from "@/components/ListItem";
 import { OriginBadge } from "@/components/OriginBadge";
 import { DocumentIcon } from "@/components/PassageCard";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { fieldError, fieldErrors, type FieldIssue } from "@/lib/errors";
 import {
@@ -30,18 +21,12 @@ import {
   documentContentSchema,
   MAX_FILE_SIZE_MB,
 } from "@/lib/schema";
-import {
-  addFiles,
-  deleteDocument,
-  getFile,
-  saveDocument,
-  useAnnotations,
-  useDocuments,
-} from "@/lib/store";
-import { downloadBlob, formatTimestamp, optionalText } from "@/lib/utils";
+import { addFiles, getFile, saveDocument, useAnnotations, useDocuments } from "@/lib/store";
+import { carriesFiles, downloadBlob, optionalText } from "@/lib/utils";
 import {
   type DocumentDraft,
   editRecord,
+  removeRecord,
   reportError,
   scrollToTabs,
   useEditor,
@@ -60,20 +45,23 @@ interface Usage {
   passages: number;
 }
 
-const UNUSED: Usage = { annotations: 0, passages: 0 };
-
-/** Number of annotations and passages that refer to each document. */
+/** Number of annotations and passages that refer to each document, absent for unused ones. */
 function documentUsage(annotations: Record<string, Annotation>): Map<string, Usage> {
   const usage = new Map<string, Usage>();
 
   for (const { passages } of Object.values(annotations)) {
-    const ids = passages.map((p) => p.documentId);
+    const seen = new Set<string>();
 
-    for (const id of new Set(ids)) {
-      usage.set(id, {
-        annotations: (usage.get(id)?.annotations ?? 0) + 1,
-        passages: (usage.get(id)?.passages ?? 0) + ids.filter((other) => other === id).length,
-      });
+    for (const { documentId } of passages) {
+      const entry = usage.get(documentId) ?? { annotations: 0, passages: 0 };
+      entry.passages++;
+
+      if (!seen.has(documentId)) {
+        entry.annotations++;
+        seen.add(documentId);
+      }
+
+      usage.set(documentId, entry);
     }
   }
 
@@ -101,48 +89,50 @@ function DocumentFieldsEditor({
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="space-y-2">
-          <Label htmlFor={`${id}-name`} className="flex items-center gap-2">
-            <PenLine className="w-4 h-4" />
-            {t("documentManager.name")} *
-          </Label>
-          <Input
-            id={`${id}-name`}
-            value={fields.name}
-            onChange={(e) => onChange({ name: e.target.value })}
-            aria-invalid={!!fieldError(errors, "name")}
-          />
-          <FieldError message={fieldError(errors, "name")} />
-        </div>
-        <div className="space-y-2">
-          <Label htmlFor={`${id}-url`} className="flex items-center gap-2">
-            <Link className="w-4 h-4" />
-            {t("documentManager.url")}
-          </Label>
-          <Input
-            id={`${id}-url`}
-            type="url"
-            value={fields.url}
-            onChange={(e) => onChange({ url: e.target.value })}
-            placeholder="https://"
-            aria-invalid={!!fieldError(errors, "url")}
-          />
-          <FieldError message={fieldError(errors, "url")} />
-        </div>
+        <FormField
+          id={`${id}-name`}
+          label={t("documentManager.name")}
+          icon={PenLine}
+          required
+          error={fieldError(errors, "name")}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              value={fields.name}
+              onChange={(e) => onChange({ name: e.target.value })}
+              placeholder={t("documentManager.namePlaceholder")}
+            />
+          )}
+        </FormField>
+        <FormField
+          id={`${id}-url`}
+          label={t("documentManager.url")}
+          icon={Link}
+          error={fieldError(errors, "url")}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              type="url"
+              value={fields.url}
+              onChange={(e) => onChange({ url: e.target.value })}
+              placeholder="https://"
+            />
+          )}
+        </FormField>
       </div>
-      <div className="space-y-2">
-        <Label htmlFor={`${id}-notes`} className="flex items-center gap-2">
-          <StickyNote className="w-4 h-4" />
-          {t("documentManager.notes")}
-        </Label>
-        <Textarea
-          id={`${id}-notes`}
-          value={fields.notes}
-          onChange={(e) => onChange({ notes: e.target.value })}
-          placeholder={t("documentManager.notesPlaceholder")}
-          rows={3}
-        />
-      </div>
+      <FormField id={`${id}-notes`} label={t("documentManager.notes")} icon={StickyNote}>
+        {(control) => (
+          <Textarea
+            {...control}
+            value={fields.notes}
+            onChange={(e) => onChange({ notes: e.target.value })}
+            placeholder={t("documentManager.notesPlaceholder")}
+            rows={3}
+          />
+        )}
+      </FormField>
     </>
   );
 }
@@ -150,12 +140,13 @@ function DocumentFieldsEditor({
 function DropZone({
   multiple,
   hint,
-  disabled,
+  busy,
   onFiles,
 }: {
   multiple?: boolean;
   hint: string;
-  disabled: boolean;
+  /** Whether the files are being processed, which pauses the zone. */
+  busy: boolean;
   onFiles: (files: File[]) => void;
 }) {
   const { t } = useTranslation();
@@ -166,11 +157,13 @@ function DropZone({
     <>
       <button
         type="button"
-        disabled={disabled}
+        disabled={busy}
         onClick={() => inputRef.current?.click()}
         onDragOver={(e) => {
-          e.preventDefault();
-          if (!disabled) setIsDragging(true);
+          if (carriesFiles(e.dataTransfer)) {
+            e.preventDefault();
+            setIsDragging(true);
+          }
         }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={(e) => {
@@ -179,14 +172,18 @@ function DropZone({
           onFiles(Array.from(e.dataTransfer.files));
         }}
         className={cn(
-          "flex min-w-0 w-full max-w-full flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed p-8 text-center transition-colors cursor-pointer",
+          "flex min-w-0 w-full max-w-full flex-col items-center justify-center gap-2 rounded-md border-2 border-dashed p-8 text-center transition-colors cursor-pointer *:pointer-events-none",
           isDragging ? "border-primary bg-primary/5" : "border-border hover:border-primary/50",
-          disabled && "cursor-not-allowed opacity-50",
+          busy && "cursor-not-allowed opacity-50",
         )}
       >
-        <Upload className="w-8 h-8 text-muted-foreground" />
+        {busy ? (
+          <Spinner className="size-8 text-muted-foreground" />
+        ) : (
+          <Upload className="size-8 text-muted-foreground" />
+        )}
         <span className="max-w-full text-sm font-medium wrap-break-word">
-          {t("documentManager.dropzoneLabel")}
+          {t(busy ? "documentManager.uploading" : "documentManager.dropzoneLabel")}
         </span>
         <span className="max-w-full text-xs text-muted-foreground wrap-break-word">{hint}</span>
       </button>
@@ -199,14 +196,14 @@ function DropZone({
           onFiles(Array.from(e.target.files ?? []));
           e.target.value = "";
         }}
-        disabled={disabled}
+        disabled={busy}
       />
     </>
   );
 }
 
 /**
- * Document loaded into the view, a new reference while none is, with the errors of its fields and its save.
+ * Document loaded into the view, a new reference while none is, with the errors of its fields and its submit.
  * A document deleted elsewhere is saved again.
  */
 function useDocumentEditor() {
@@ -216,7 +213,13 @@ function useDocumentEditor() {
   const [saving, startSaving] = useTransition();
   const { id, draft } = editor;
 
-  const save = () => {
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+
+    if (saving) {
+      return;
+    }
+
     const result = documentContentSchema.safeParse(
       { name: draft.name, url: optionalText(draft.url), notes: optionalText(draft.notes) },
       { reportInput: true },
@@ -238,13 +241,13 @@ function useDocumentEditor() {
     });
   };
 
-  return { ...editor, errors, saving, save };
+  return { ...editor, errors, saving, submit };
 }
 
 /** Upload of files as new documents, or a new reference without file. */
 function NewDocumentForm() {
   const { t } = useTranslation();
-  const { draft, change, errors, saving, save } = useDocumentEditor();
+  const { draft, change, errors, saving, submit } = useDocumentEditor();
   const [uploading, startUpload] = useTransition();
 
   const upload = (files: File[]) => {
@@ -255,15 +258,14 @@ function NewDocumentForm() {
     startUpload(async () => {
       try {
         const results = await addFiles(files);
-        const duplicates = results.flatMap(({ existing }, i) =>
-          existing === undefined
-            ? []
-            : [t("documentManager.duplicate", { name: files[i].name, existing })],
-        );
-        const added = results.length - duplicates.length;
+        let added = 0;
 
-        if (duplicates.length > 0) {
-          toast.info(duplicates.join("\n"));
+        for (const [i, { existing }] of results.entries()) {
+          if (existing === undefined) {
+            added++;
+          } else {
+            toast.info(t("documentManager.duplicate", { name: files[i].name, existing }));
+          }
         }
 
         if (added > 0) {
@@ -285,14 +287,18 @@ function NewDocumentForm() {
         <DropZone
           multiple
           hint={t("documentManager.dropzoneHint", { max: MAX_FILE_SIZE_MB })}
-          disabled={uploading}
+          busy={uploading}
           onFiles={upload}
         />
-        <p className="text-sm text-muted-foreground">{t("documentManager.referenceDescription")}</p>
-        <DocumentFieldsEditor id="reference" fields={draft} errors={errors} onChange={change} />
-        <Button variant="outline" onClick={save} disabled={saving}>
-          {t("documentManager.addReference")}
-        </Button>
+        <form onSubmit={submit} noValidate className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            {t("documentManager.referenceDescription")}
+          </p>
+          <DocumentFieldsEditor id="reference" fields={draft} errors={errors} onChange={change} />
+          <Button type="submit" variant="outline" disabled={saving}>
+            {t("documentManager.addReference")}
+          </Button>
+        </form>
       </CardContent>
     </Card>
   );
@@ -301,7 +307,7 @@ function NewDocumentForm() {
 /** Fields of the document loaded into the view, and a file to attach if it has none. */
 function EditDocumentForm() {
   const { t } = useTranslation();
-  const { record, draft, change, close, errors, saving, save } = useDocumentEditor();
+  const { record, draft, change, cancel, errors, saving, submit } = useDocumentEditor();
   const fileName = record?.file?.name ?? draft.file?.name;
 
   const attach = (files: File[]) => {
@@ -317,27 +323,29 @@ function EditDocumentForm() {
       <CardHeader>
         <CardTitle>{t("documentManager.titleEdit")}</CardTitle>
       </CardHeader>
-      <CardContent className="w-full space-y-4">
-        <DocumentFieldsEditor id="document" fields={draft} errors={errors} onChange={change} />
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <FileText className="size-4 text-muted-foreground" />
-          <span className="min-w-0 truncate">{fileName ?? t("documentManager.noFile")}</span>
-        </div>
-        {record?.file === undefined && (
-          <DropZone
-            hint={t("documentManager.dropzoneHintAttach")}
-            disabled={saving}
-            onFiles={attach}
-          />
-        )}
-        <div className="flex gap-3">
-          <Button onClick={save} disabled={saving}>
-            {t("common.save")}
-          </Button>
-          <Button variant="outline" onClick={close}>
-            {t("common.cancel")}
-          </Button>
-        </div>
+      <CardContent>
+        <form onSubmit={submit} noValidate className="w-full space-y-4">
+          <DocumentFieldsEditor id="document" fields={draft} errors={errors} onChange={change} />
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <FileText className="size-4 text-muted-foreground" />
+            <span className="min-w-0 truncate">{fileName ?? t("documentManager.noFile")}</span>
+          </div>
+          {record?.file === undefined && (
+            <DropZone
+              hint={t("documentManager.dropzoneHintAttach")}
+              busy={saving}
+              onFiles={attach}
+            />
+          )}
+          <div className="flex gap-3">
+            <Button type="submit" disabled={saving}>
+              {t("common.save")}
+            </Button>
+            <Button type="button" variant="outline" onClick={cancel}>
+              {t("common.cancel")}
+            </Button>
+          </div>
+        </form>
       </CardContent>
     </Card>
   );
@@ -350,15 +358,6 @@ export function DocumentManager() {
   const editingId = useView((s) => s.editing.documents.id);
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const usage = documentUsage(annotations);
-  const usageOf = (id: string) => usage.get(id) ?? UNUSED;
-  const documentList = Object.entries(documents);
-
-  const removeDocument = (id: string) => {
-    deleteDocument(id).then(
-      () => toast.success(t("documentManager.deleteSuccess")),
-      (error: unknown) => reportError(error),
-    );
-  };
 
   const handleDownload = async (sha256: string, name: string) => {
     const blob = await getFile(sha256).catch(() => undefined);
@@ -375,17 +374,17 @@ export function DocumentManager() {
       {editingId === null ? <NewDocumentForm /> : <EditDocumentForm key={editingId} />}
 
       <Library
-        title={t("documentManager.library", { count: documentList.length })}
-        items={documentList}
-        getKey={([id]) => id}
-        searchTexts={([, doc]) => [doc.name, doc.file?.name]}
+        title={t("documentManager.library", { count: Object.keys(documents).length })}
+        records={documents}
+        searchTexts={(doc) => [doc.name, doc.file?.name, doc.url, doc.notes]}
         estimateSize={72}
         empty={
           <EmptyState message={t("documentManager.empty")} hint={t("documentManager.emptyHint")} />
         }
       >
-        {([id, doc]) => {
+        {(id, doc) => {
           const { file } = doc;
+          const used = usage.get(id);
 
           return (
             <ListItem
@@ -394,7 +393,7 @@ export function DocumentManager() {
               onDownload={file ? () => void handleDownload(file.sha256, file.name) : undefined}
             >
               <div className="flex items-center gap-3 flex-1 min-w-0">
-                <DocumentIcon document={doc} className="w-5 h-5 text-muted-foreground shrink-0" />
+                <DocumentIcon document={doc} className="size-5 text-muted-foreground shrink-0" />
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="font-medium truncate">{doc.name}</span>
@@ -411,10 +410,8 @@ export function DocumentManager() {
                     ) : (
                       t("documentManager.noFile")
                     )}
-                    {usage.has(id) && (
-                      <> · {t("documentManager.usage", { count: usageOf(id).passages })}</>
-                    )}
-                    <> · {t("common.lastEdited", { date: formatTimestamp(doc.updatedAt) })}</>
+                    {used && <> · {t("documentManager.usage", { count: used.passages })}</>}
+                    <> · {t("common.lastEdited", { date: doc.updatedAt })}</>
                   </div>
                   {doc.url && (
                     <a
@@ -435,42 +432,25 @@ export function DocumentManager() {
           );
         }}
       </Library>
-      <AlertDialog
-        open={pendingDeleteId !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingDeleteId(null);
+      <ConfirmDialog
+        target={pendingDeleteId}
+        title={t("documentManager.deleteTitle")}
+        description={(id) => {
+          const name = documents[id]?.name ?? "";
+          const used = usage.get(id);
+
+          return used
+            ? t("documentManager.deleteUsed", {
+                name,
+                passages: t("quantity.passage", { count: used.passages }),
+                annotations: t("quantity.annotation", { count: used.annotations }),
+              })
+            : t("documentManager.deleteUnused", { name });
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{t("documentManager.deleteTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {pendingDeleteId &&
-                t(
-                  usage.has(pendingDeleteId)
-                    ? "documentManager.deleteUsed"
-                    : "documentManager.deleteUnused",
-                  {
-                    name: documents[pendingDeleteId]?.name ?? "",
-                    ...usageOf(pendingDeleteId),
-                  },
-                )}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              onClick={() => {
-                if (pendingDeleteId) removeDocument(pendingDeleteId);
-                setPendingDeleteId(null);
-              }}
-            >
-              {t("common.delete")}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        action={t("common.delete")}
+        onConfirm={(id) => removeRecord("documents", id)}
+        onClose={() => setPendingDeleteId(null)}
+      />
     </div>
   );
 }

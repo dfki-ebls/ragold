@@ -1,12 +1,11 @@
-import { Download, RotateCcw } from "lucide-react";
+import { Download, RefreshCw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import i18n from "@/i18n";
-import { exportRawArchive } from "@/lib/archive";
 import { describeError, errorMessage } from "@/lib/errors";
 import { resetApp } from "@/lib/reset";
-import { useConfirmAction } from "@/lib/useConfirmAction";
+import { exportRawData } from "@/lib/view";
 
 /** Translation with a fallback, since the error may stem from i18n itself. */
 function t(key: string, fallback: string): string {
@@ -15,23 +14,13 @@ function t(key: string, fallback: string): string {
 
 /** Full-page error with its details, which offers to export the stored data before deleting it. */
 export function RecoveryScreen({ error }: { error: unknown }) {
-  const { isConfirming, confirm } = useConfirmAction();
   const details = describeError(error, i18n.t);
 
-  const handleExport = () => {
-    exportRawArchive().then(
-      () => toast.success(t("errorBoundary.exportSuccess", "Data exported successfully.")),
-      (error: unknown) =>
-        toast.error(t("errorBoundary.exportFailed", "Export failed."), {
-          description: errorMessage(error),
-        }),
-    );
-  };
-
+  // A native dialog works even if the rendering of dialogs is what failed.
   const handleReset = () => {
-    confirm("reset", () => {
+    if (confirm(t("errorBoundary.resetConfirm", "Delete all stored data and reload the app?"))) {
       resetApp().catch((error: unknown) => toast.error(errorMessage(error)));
-    });
+    }
   };
 
   return (
@@ -52,9 +41,13 @@ export function RecoveryScreen({ error }: { error: unknown }) {
               {details}
             </pre>
           )}
-          <Button variant="outline" onClick={handleExport}>
+          <Button onClick={() => location.reload()}>
+            <RefreshCw />
+            {t("errorBoundary.reloadButton", "Reload")}
+          </Button>
+          <Button variant="outline" onClick={exportRawData}>
             <Download />
-            {t("errorBoundary.exportButton", "Export Data")}
+            {t("common.exportData", "Export data")}
           </Button>
           <p className="text-xs text-muted-foreground">
             {t(
@@ -62,11 +55,9 @@ export function RecoveryScreen({ error }: { error: unknown }) {
               "Resetting clears all stored data and reloads the app.",
             )}
           </p>
-          <Button variant={isConfirming("reset") ? "destructive" : "outline"} onClick={handleReset}>
-            <RotateCcw />
-            {isConfirming("reset")
-              ? t("errorBoundary.resetConfirm", "Confirm Reset")
-              : t("errorBoundary.resetButton", "Reset App")}
+          <Button variant="outline" onClick={handleReset}>
+            <Trash2 />
+            {t("errorBoundary.resetButton", "Reset app")}
           </Button>
         </CardContent>
       </Card>

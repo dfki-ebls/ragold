@@ -20,6 +20,8 @@ Question types follow [CRAG](https://doi.org/10.52202/079017-0335) and answerabi
 - Export annotation datasets as zip archives and import such archives into the current project, keeping their ids.
 - Receive archives from other apps such as hivegent through a browser-only transfer.
 - All data is stored in IndexedDB and synced across tabs, where concurrent edits of the same record keep the last save.
+  Unsaved form changes survive switching tabs, and discarding them by cancelling, loading another record, or leaving the page asks first.
+  Every deletion asks for confirmation, and the libraries list the last edited records first.
 - Available in English and German.
 
 ## Environment Variables

@@ -7,8 +7,6 @@ interface ListItemProps {
   onDelete: () => void;
   onDownload?: () => void;
   onCopy?: () => void;
-  /** Highlights the delete button while it awaits a second click. */
-  deleteConfirm?: boolean;
   children: React.ReactNode;
   /** Full-width content rendered below the overview row, not capped by the action buttons. */
   footer?: React.ReactNode;
@@ -19,7 +17,6 @@ export function ListItem({
   onDelete,
   onDownload,
   onCopy,
-  deleteConfirm,
   children,
   footer,
 }: ListItemProps) {
@@ -27,12 +24,9 @@ export function ListItem({
 
   return (
     <div className="p-3 rounded-lg border bg-card">
-      <div className="flex items-start gap-3">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
         {children}
-        <div className="flex items-center gap-1 shrink-0">
-          {deleteConfirm && (
-            <span className="text-xs text-destructive mr-2">{t("common.clickAgain")}</span>
-          )}
+        <div className="flex items-center gap-1 self-end sm:shrink-0 sm:self-auto">
           {onCopy && (
             <IconButton label={t("common.copy")} onClick={onCopy}>
               <Copy />
@@ -46,11 +40,7 @@ export function ListItem({
           <IconButton label={t("common.edit")} onClick={onEdit}>
             <Pencil />
           </IconButton>
-          <IconButton
-            label={t("common.delete")}
-            variant={deleteConfirm ? "destructive" : "ghost"}
-            onClick={onDelete}
-          >
+          <IconButton label={t("common.delete")} onClick={onDelete}>
             <Trash2 />
           </IconButton>
         </div>

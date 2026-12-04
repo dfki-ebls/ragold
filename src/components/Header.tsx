@@ -1,44 +1,45 @@
-import { Download, Globe, Loader2, RotateCcw, Upload } from "lucide-react";
-import { useRef, useTransition } from "react";
+import { Download, Globe, RotateCcw, Upload } from "lucide-react";
+import { useRef, useState, useTransition } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import type { SupportedLanguage } from "@/i18n";
 import { exportArchive, readArchive } from "@/lib/archive";
 import { resetApp } from "@/lib/reset";
 import { useAnnotations, useProject } from "@/lib/store";
-import { useConfirmAction } from "@/lib/useConfirmAction";
 import { hasDrafts, reportError, useView } from "@/lib/view";
-
-const languageLabels: Record<SupportedLanguage, string> = {
-  de: "DE",
-  en: "EN",
-};
 
 export default function Header() {
   const { t, i18n } = useTranslation();
   const annotations = useAnnotations();
   const project = useProject();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { isConfirming, confirm } = useConfirmAction();
-  const [isBusy, startTransition] = useTransition();
+  const [resetting, setResetting] = useState(false);
+  const [isImporting, startImport] = useTransition();
+  const [isExporting, startExport] = useTransition();
   const language: SupportedLanguage = i18n.language === "de" ? "de" : "en";
+  const otherLanguage: SupportedLanguage = language === "de" ? "en" : "de";
+  const switchLanguage = t("header.switchLanguage", {
+    language: new Intl.DisplayNames(language, { type: "language" }).of(otherLanguage),
+  });
 
+  const isBusy = isImporting || isExporting;
   const annotationCount = Object.keys(annotations).length;
   const isMetadataComplete = project.author !== undefined && project.project !== undefined;
-
-  const handleClear = () => {
-    confirm("reset", () => {
-      resetApp().catch((error: unknown) => reportError(error));
-    });
-  };
+  const exportHint = !isMetadataComplete
+    ? t("header.exportDisabledMeta")
+    : annotationCount === 0
+      ? t("header.exportDisabledEmpty")
+      : undefined;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = "";
 
     if (file) {
-      startTransition(async () => {
+      startImport(async () => {
         try {
           useView.setState({ importing: { archive: await readArchive(file) } });
         } catch (error) {
@@ -49,18 +50,13 @@ export default function Header() {
   };
 
   const handleExport = () => {
-    if (!isMetadataComplete) {
-      toast.warning(t("header.exportDisabledMeta"));
-      return;
-    }
-
-    if (annotationCount === 0) {
-      toast.warning(t("header.exportDisabledEmpty"));
+    if (exportHint) {
+      toast.warning(exportHint);
       return;
     }
 
     const unsaved = hasDrafts();
-    startTransition(async () => {
+    startExport(async () => {
       try {
         const missing = await exportArchive();
 
@@ -77,24 +73,21 @@ export default function Header() {
     });
   };
 
-  const toggleLanguage = () => {
-    void i18n.changeLanguage(language === "de" ? "en" : "de");
-  };
-
   return (
     <header className="sticky top-0 z-40 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-      <div className="max-w-4xl mx-auto px-4 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
         <h1 className="text-lg font-semibold">{t("header.title")}</h1>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-1 sm:gap-2">
           <Button
             variant="ghost"
             size="sm"
-            onClick={toggleLanguage}
-            title={language === "de" ? "Switch to English" : "Auf Deutsch wechseln"}
+            onClick={() => void i18n.changeLanguage(otherLanguage)}
+            aria-label={switchLanguage}
+            title={switchLanguage}
           >
-            <Globe className="w-4 h-4 mr-2" />
-            {languageLabels[language]}
+            <Globe />
+            {otherLanguage.toUpperCase()}
           </Button>
           <input
             ref={fileInputRef}
@@ -102,49 +95,51 @@ export default function Header() {
             accept=".zip"
             onChange={handleFileChange}
             className="hidden"
-            id="import-file"
           />
           <Button
             variant="outline"
             size="sm"
             onClick={() => fileInputRef.current?.click()}
             disabled={isBusy}
+            aria-label={t("common.import")}
             title={t("header.importTooltip")}
           >
-            <Upload className="w-4 h-4 mr-2" />
-            {t("common.import")}
+            {isImporting ? <Spinner /> : <Upload />}
+            <span className="hidden sm:inline">{t("common.import")}</span>
           </Button>
           <Button
             variant="outline"
             size="sm"
             onClick={handleExport}
             disabled={isBusy}
-            title={
-              !isMetadataComplete
-                ? t("header.exportDisabledMeta")
-                : annotationCount === 0
-                  ? t("header.exportDisabledEmpty")
-                  : t("header.exportTooltip")
-            }
+            aria-disabled={exportHint !== undefined}
+            className="aria-disabled:opacity-50"
+            aria-label={t("common.export")}
+            title={exportHint ?? t("header.exportTooltip")}
           >
-            {isBusy ? (
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-            ) : (
-              <Download className="w-4 h-4 mr-2" />
-            )}
-            {t("common.export")}
+            {isExporting ? <Spinner /> : <Download />}
+            <span className="hidden sm:inline">{t("common.export")}</span>
           </Button>
           <Button
-            variant={isConfirming("reset") ? "destructive" : "ghost"}
+            variant="ghost"
             size="sm"
-            onClick={handleClear}
+            onClick={() => setResetting(true)}
+            aria-label={t("common.reset")}
             title={t("header.resetTooltip")}
           >
-            <RotateCcw className="w-4 h-4 mr-2" />
-            {isConfirming("reset") ? t("common.confirm") : t("common.reset")}
+            <RotateCcw />
+            <span className="hidden sm:inline">{t("common.reset")}</span>
           </Button>
         </div>
       </div>
+      <ConfirmDialog
+        target={resetting || null}
+        title={t("header.resetTitle")}
+        description={t("header.resetConfirm")}
+        action={t("common.reset")}
+        onConfirm={() => resetApp().catch((error: unknown) => reportError(error))}
+        onClose={() => setResetting(false)}
+      />
     </header>
   );
 }

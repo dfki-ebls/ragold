@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { AddButtons, GRADE_TONES, GradePicker, useChoiceOptions } from "@/components/choices";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
+import { FormField } from "@/components/FormField";
 import { DocumentIcon, PassageList } from "@/components/PassageCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -90,6 +91,8 @@ export function PassageDialog({
   );
   const [focus, setFocus] = useState(initialFocus);
   const [selection, setSelection] = useState<ViewerSelection | null>(null);
+  // Kept here, so that switching documents does not drop the text typed by hand.
+  const [manualText, setManualText] = useState("");
   const gradeOptions = useChoiceOptions(PASSAGE_GRADES, "passageGrades");
   const doc = documentId === undefined ? undefined : documents[documentId];
   const file = useStoredFile(doc?.file);
@@ -159,7 +162,10 @@ export function PassageDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="flex h-[min(92vh,64rem)] flex-col gap-4 sm:max-w-[min(72rem,calc(100%-2rem))]">
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[min(92vh,64rem)] flex-col gap-4 sm:max-w-[min(72rem,calc(100%-2rem))]"
+      >
         <DialogHeader>
           <DialogTitle>{t("passages.dialogTitle")}</DialogTitle>
           <DialogDescription>{t("passages.dialogDescription")}</DialogDescription>
@@ -172,8 +178,8 @@ export function PassageDialog({
           onChange={choose}
         />
 
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_26rem]">
-          <div className="flex min-h-48 flex-col gap-2">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto lg:grid-cols-[minmax(0,1fr)_26rem] lg:overflow-visible">
+          <div className="flex min-h-[40vh] flex-col gap-2 lg:min-h-48">
             {file && locationType && (
               <div className="flex flex-wrap items-center gap-2">
                 <AddButtons
@@ -190,12 +196,14 @@ export function PassageDialog({
             </div>
           </div>
           {documentId !== undefined && (
-            <section className="max-h-[40dvh] space-y-2 overflow-auto lg:max-h-none">
+            <section className="space-y-2 lg:overflow-auto">
               {doc && (
                 <ManualEntry
                   key={documentId}
                   defaultOpen={locationType === null}
                   locationType={locationType}
+                  text={manualText}
+                  onTextChange={setManualText}
                   onAdd={add}
                 />
               )}
@@ -285,26 +293,34 @@ function DocumentPicker({
 function ManualEntry({
   defaultOpen,
   locationType,
+  text,
+  onTextChange,
   onAdd,
 }: {
   defaultOpen: boolean;
   locationType: LocationType | null;
+  text: string;
+  onTextChange: (text: string) => void;
   onAdd: (passage: Omit<Passage, "documentId">) => void;
 }) {
   const { t } = useTranslation();
-  const [text, setText] = useState("");
   const [grade, setGrade] = useState<PassageGrade | null>(null);
   const location = useLocationDraft(locationDraft(undefined, locationType));
 
   const submit = () => {
     const checked = location.check();
 
-    if (!grade || !text.trim() || !checked?.ok) {
+    if (!checked?.ok) {
+      return;
+    }
+
+    if (!grade || !text.trim()) {
+      toast.error(t("passages.manualIncomplete"));
       return;
     }
 
     onAdd({ text: text.trim(), location: checked.location, grade });
-    setText("");
+    onTextChange("");
     setGrade(null);
     location.reset(locationDraft(undefined, location.draft.type));
   };
@@ -318,33 +334,42 @@ function ManualEntry({
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-3 pt-3">
         <p className="text-sm text-muted-foreground">{t("passages.manualDescription")}</p>
-        <div className="space-y-1">
-          <Label htmlFor="manual-text">{t("passages.manualText")}</Label>
-          <Textarea
-            id="manual-text"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            placeholder={t("passages.manualTextPlaceholder")}
-            rows={3}
-            className="max-h-40"
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor="manual-location">{t("location.label")}</Label>
-          <LocationEditor
-            id="manual-location"
-            draft={location.draft}
-            onChange={location.setDraft}
-            error={location.error}
-            onSubmit={submit}
-          />
-        </div>
-        <div className="space-y-2">
-          <GradePicker value={grade} onChange={setGrade} className="w-full *:flex-1" />
-          <Button disabled={!text.trim() || !grade} onClick={submit} className="w-full">
-            {t("passages.manualAdd")}
-          </Button>
-        </div>
+        <FormField id="manual-text" label={t("passages.manualText")}>
+          {(control) => (
+            <Textarea
+              {...control}
+              value={text}
+              onChange={(e) => onTextChange(e.target.value)}
+              placeholder={t("passages.manualTextPlaceholder")}
+              rows={3}
+              className="max-h-40"
+            />
+          )}
+        </FormField>
+        <FormField id="manual-location" label={t("location.label")}>
+          {({ id }) => (
+            <LocationEditor
+              id={id}
+              draft={location.draft}
+              onChange={location.setDraft}
+              error={location.error}
+              onSubmit={submit}
+            />
+          )}
+        </FormField>
+        <FormField id="manual-grade" label={t("passages.grade")}>
+          {(control) => (
+            <GradePicker
+              {...control}
+              value={grade}
+              onChange={setGrade}
+              className="w-full *:flex-1"
+            />
+          )}
+        </FormField>
+        <Button disabled={!text.trim() || !grade} onClick={submit} className="w-full">
+          {t("passages.manualAdd")}
+        </Button>
       </CollapsibleContent>
     </Collapsible>
   );
