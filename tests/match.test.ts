@@ -5,11 +5,29 @@ describe("normalizePassage", () => {
   it("folds Unicode, case, hyphenation, punctuation, and markdown", () => {
     expect(normalizePassage("Die ﬁnale Ｖersion")).toBe("die finale version");
     expect(normalizePassage("well-\n  known, state-of-the-art")).toBe("wellknown state of the art");
+    expect(normalizePassage("non‑\nbreaking soft­\nhyphen fullwidth－\nhyphen")).toBe(
+      "nonbreaking softhyphen fullwidthhyphen",
+    );
     expect(normalizePassage("| **Bold** | `code` |\n# Title")).toBe("bold code title");
   });
 });
 
 describe("passageLocator", () => {
+  it("maps ligature expansions back to their original character", () => {
+    const text = "Das ﬁnale Ergebnis";
+    const found = passageLocator(text)("finale");
+
+    expect(found && text.slice(found.start, found.end)).toBe("ﬁnale");
+  });
+
+  it("matches long passages only by containment", () => {
+    const words = Array.from({ length: 2100 }, (_, i) => `w${i}`);
+    const passage = words.join(" ");
+
+    expect(passageLocator(passage)(passage)).toEqual({ start: 0, end: passage.length });
+    expect(passageLocator(`x ${passage}`)(passage.replace("w5 ", ""))).toBeNull();
+  });
+
   const haystack = "Intro.\nThe **quick** brown fox jum-\nps over the lazy dog.\nOutro.";
   const locate = passageLocator(haystack);
 

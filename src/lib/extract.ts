@@ -27,20 +27,28 @@ export interface FileHtml {
   truncated: boolean;
 }
 
+/** Text of each page, extracted one page at a time to bound memory. */
 async function pdfPages(blob: Blob): Promise<string[]> {
   const { openPdf } = await import("@/lib/pdfjs");
   const proxy = await openPdf(blob);
+  const pages: string[] = [];
 
   try {
-    return await Promise.all(
-      Array.from({ length: proxy.numPages }, async (_, i) => {
-        const { items } = await (await proxy.getPage(i + 1)).getTextContent();
+    for (let number = 1; number <= proxy.numPages; number++) {
+      const page = await proxy.getPage(number);
+
+      try {
+        const { items } = await page.getTextContent();
         // Line ends become breaks as in the text layer, so that words of adjacent lines stay apart.
-        return items
-          .map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : ""))
-          .join("");
-      }),
-    );
+        pages.push(
+          items.map((item) => ("str" in item ? item.str + (item.hasEOL ? "\n" : "") : "")).join(""),
+        );
+      } finally {
+        page.cleanup();
+      }
+    }
+
+    return pages;
   } finally {
     void proxy.loadingTask.destroy();
   }

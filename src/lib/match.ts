@@ -1,8 +1,12 @@
 /** Share of passage tokens that the fallback must find in order within a window. */
 const MATCH_THRESHOLD = 0.8;
 
+/** Passages with more tokens are only matched by containment, since the in-order fallback is quadratic. */
+const MAX_FUZZY_TOKENS = 2000;
+
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
-const HYPHEN_BREAK = /[-­‐][^\S\n]*\n\s*/y;
+// Hyphens, the soft hyphen, and the characters that NFKC maps to a hyphen.
+const HYPHEN_BREAK = /[-\u00AD\u2010\u2011\uFE63\uFF0D][^\S\n]*\n\s*/y;
 const WORD = /[\p{L}\p{M}\p{N}]/u;
 
 /** `[start, end)` offsets into a text. */
@@ -16,24 +20,35 @@ export interface Match {
 interface Normalized {
   text: string;
   /** Original `[start, end)` offsets of the segment that produced each character of `text`. */
-  starts: number[];
-  ends: number[];
+  starts: Uint32Array;
+  ends: Uint32Array;
+}
+
+function grow(array: Uint32Array) {
+  const grown = new Uint32Array(array.length * 2);
+  grown.set(array);
+  return grown;
 }
 
 function normalize(text: string): Normalized {
-  const starts: number[] = [];
-  const ends: number[] = [];
   let output = "";
+  let starts = new Uint32Array(text.length + 16);
+  let ends = new Uint32Array(starts.length);
+  let length = 0;
   let space = false;
   let skip = 0;
 
   // One entry per UTF-16 code unit, so that the arrays align with indices of the output.
   const append = (chars: string, start: number, end: number) => {
-    for (const unit of chars.split("")) {
-      starts.push(start);
-      ends.push(end);
-      output += unit;
+    while (length + chars.length > starts.length) {
+      starts = grow(starts);
+      ends = grow(ends);
     }
+
+    starts.fill(start, length, length + chars.length);
+    ends.fill(end, length, length + chars.length);
+    length += chars.length;
+    output += chars;
   };
 
   for (const { segment, index: start } of GRAPHEMES.segment(text)) {
@@ -53,7 +68,7 @@ function normalize(text: string): Normalized {
 
     for (const char of segment.normalize("NFKC").toLowerCase()) {
       if (!WORD.test(char)) {
-        space ||= output.length > 0;
+        space ||= length > 0;
         continue;
       }
 
@@ -66,7 +81,7 @@ function normalize(text: string): Normalized {
     }
   }
 
-  return { text: output, starts, ends };
+  return { text: output, starts: starts.subarray(0, length), ends: ends.subarray(0, length) };
 }
 
 /**
@@ -98,7 +113,7 @@ function lowerBound(array: ArrayLike<number>, value: number): number {
 }
 
 /** Index of the part that contains `offset`, given the sorted offsets where the parts start. */
-export function indexAt(starts: readonly number[], offset: number): number {
+export function indexAt(starts: ArrayLike<number>, offset: number): number {
   return lowerBound(starts, offset + 1) - 1;
 }
 
@@ -109,7 +124,7 @@ function distance(position: number, [start, end]: Span): number {
 
 /** For each prefix of `b`, the length of the longest common subsequence with `a`. */
 function lcsPrefixes(a: readonly string[], b: readonly string[]): number[] {
-  const column = Array.from({ length: a.length + 1 }, () => 0);
+  const column = new Uint32Array(a.length + 1);
   const result = [0];
 
   for (const token of b) {
@@ -127,8 +142,14 @@ function lcsPrefixes(a: readonly string[], b: readonly string[]): number[] {
   return result;
 }
 
-/** Window of `size` tokens with the largest multiset overlap with `needle`, as its start index. */
-function bestWindow(needle: readonly string[], tokens: readonly string[], size: number): number {
+/** Window of `size` tokens within `[from, to)` with the largest multiset overlap with `needle`, as its start index. */
+function bestWindow(
+  needle: readonly string[],
+  tokens: readonly string[],
+  from: number,
+  to: number,
+  size: number,
+): number {
   const missing = new Map<string, number>();
 
   for (const token of needle) {
@@ -136,9 +157,9 @@ function bestWindow(needle: readonly string[], tokens: readonly string[], size: 
   }
 
   let overlap = 0;
-  let best = { start: 0, overlap: -1 };
+  let best = { start: from, overlap: -1 };
 
-  for (let i = 0; i < tokens.length; i++) {
+  for (let i = from; i < to; i++) {
     const added = missing.get(tokens[i]);
 
     if (added !== undefined) {
@@ -146,14 +167,14 @@ function bestWindow(needle: readonly string[], tokens: readonly string[], size: 
       overlap += added > 0 ? 1 : 0;
     }
 
-    const removed = i >= size ? missing.get(tokens[i - size]) : undefined;
+    const removed = i - size >= from ? missing.get(tokens[i - size]) : undefined;
 
     if (removed !== undefined) {
       missing.set(tokens[i - size], removed + 1);
       overlap -= removed >= 0 ? 1 : 0;
     }
 
-    if (i >= size - 1 && overlap > best.overlap) {
+    if (i - from >= size - 1 && overlap > best.overlap) {
       best = { start: i - size + 1, overlap };
     }
   }
@@ -161,28 +182,25 @@ function bestWindow(needle: readonly string[], tokens: readonly string[], size: 
   return best.start;
 }
 
-interface Index extends Normalized {
+interface Tokens {
   tokens: string[];
-  /** Offset in `text` where each token starts, plus one past the end. */
-  offsets: number[];
+  /** Offset in the text where each token starts, plus one past the end. */
+  offsets: Uint32Array;
 }
 
-function indexOf(haystack: string): Index {
-  const normalized = normalize(haystack);
-  const tokens = normalized.text.split(" ");
-  const offsets = [0];
-  let offset = 0;
+function tokenize(text: string): Tokens {
+  const tokens = text.split(" ");
+  const offsets = new Uint32Array(tokens.length + 1);
 
-  for (const token of tokens) {
-    offset += token.length + 1;
-    offsets.push(offset);
-  }
+  tokens.forEach((token, i) => {
+    offsets[i + 1] = offsets[i] + token.length + 1;
+  });
 
-  return { ...normalized, tokens, offsets };
+  return { tokens, offsets };
 }
 
 /** Search for a passage, preferring matches in or near `near`, an original span of the haystack. */
-type PassageLocator = (passage: string, near?: Span) => Match | null;
+export type PassageLocator = (passage: string, near?: Span) => Match | null;
 
 /**
  * Locator of passages in `haystack`, returning `[start, end)` offsets into `haystack`.
@@ -193,19 +211,26 @@ type PassageLocator = (passage: string, near?: Span) => Match | null;
  * The haystack is indexed once on the first search, so reuse the locator for several passages.
  */
 export function passageLocator(haystack: string): PassageLocator {
-  let index: Index | undefined;
+  let normalized: Normalized | undefined;
+  let tokenized: Tokens | undefined;
 
   return (passage, near) => {
     const needle = normalizePassage(passage);
-    const { text, starts, ends, tokens, offsets } = (index ??= indexOf(haystack));
 
-    if (!needle || !text) {
+    if (!needle) {
+      return null;
+    }
+
+    const { text, starts, ends } = (normalized ??= normalize(haystack));
+
+    if (!text) {
       return null;
     }
 
     const all: Span = [0, text.length];
     const region: Span = near ? [lowerBound(starts, near[0]), lowerBound(starts, near[1])] : all;
     const span = (start: number, end: number) => [starts[start], ends[end - 1]] as const;
+    const tokensOf = () => (tokenized ??= tokenize(text));
 
     /** Occurrence of the needle closest to the region. */
     const contained = (bounded: boolean): Match | null => {
@@ -241,11 +266,12 @@ export function passageLocator(haystack: string): PassageLocator {
       const needleTokens = needle.split(" ");
       const size = Math.min(needleTokens.length, to - from);
 
-      if (size < 1) {
+      if (size < 1 || needleTokens.length > MAX_FUZZY_TOKENS) {
         return null;
       }
 
-      const start = from + bestWindow(needleTokens, tokens.slice(from, to), size);
+      const { tokens, offsets } = tokensOf();
+      const start = bestWindow(needleTokens, tokens, from, to, size);
       const window = tokens.slice(start, start + size);
       const forward = lcsPrefixes(needleTokens, window);
       const matched = forward[size];
@@ -266,11 +292,23 @@ export function passageLocator(haystack: string): PassageLocator {
       return { start: matchStart, end: matchEnd };
     };
 
+    /** Token window of the region, which needs the tokens. */
+    const nearCovered = (): Match | null => {
+      const { offsets } = tokensOf();
+      return covered(indexAt(offsets, region[0]), indexAt(offsets, region[1] - 1) + 1);
+    };
+
     return (
       contained(true) ??
       contained(false) ??
-      (near ? covered(indexAt(offsets, region[0]), indexAt(offsets, region[1] - 1) + 1) : null) ??
-      covered(0, tokens.length)
+      (near ? nearCovered() : null) ??
+      covered(0, tokensOf().tokens.length)
     );
   };
+}
+
+/** Whether a text has any word that passages can be matched with. */
+export function hasWords(text: string): boolean {
+  // Normalized only if needed, which is rare and costly for a large text.
+  return WORD.test(text) || WORD.test(text.normalize("NFKC"));
 }

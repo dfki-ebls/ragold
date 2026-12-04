@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { decodeText, lineStarts, partSpan, spanLocation, viewerKind } from "@/lib/viewer";
+import { absenceMatcher, decodeText, lineStarts, partSpan, viewerKind } from "@/lib/viewer";
 
 it("spans the lines of locations, with any line break", async () => {
   const text = await decodeText(new Blob(["a\rb\r\nc\nd"]));
@@ -11,9 +11,18 @@ it("spans the lines of locations, with any line break", async () => {
   expect(partSpan("line", { type: "page", from: 1, to: 1 }, starts, text.length)).toBeUndefined();
 });
 
-it("orders spans and omits unknown bounds", () => {
-  expect(spanLocation("line", 12, 10)).toEqual({ type: "line", from: 10, to: 12 });
-  expect(spanLocation("page", undefined, 4)).toBeUndefined();
+const derived = { sha256: "a", parser: "pdf", extractor: 1 } as const;
+
+it("reports absent passages, unknown for files without words", () => {
+  const passage = (text: string) => ({ text });
+
+  expect(absenceMatcher("The quick brown fox")?.(passage("quick fox lazy dog"))).toBe("missing");
+  expect(absenceMatcher("The quick brown fox")?.(passage("quick brown"))).toBeUndefined();
+  expect(absenceMatcher({ ...derived, kind: "pages", pages: ["", " \n"] })).toBeUndefined();
+  expect(absenceMatcher({ ...derived, kind: "pages", pages: ["", "Hi"] })?.(passage("bye"))).toBe(
+    "missing",
+  );
+  expect(absenceMatcher("")).toBeUndefined();
 });
 
 it("chooses viewers by extension", () => {

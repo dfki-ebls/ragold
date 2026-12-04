@@ -6,16 +6,16 @@ import { useEffect, useRef, useState } from "react";
 import type { ViewerProps } from "@/components/viewers/types";
 import { ViewerLoading } from "@/components/viewers/ViewerLoading";
 import {
-  closestData,
   focusRange,
   type GradedRange,
   paintGrades,
   passageRanges,
+  rangeLocation,
   selectionHandlers,
   textSearch,
   type ViewerPassage,
 } from "@/lib/selection";
-import { pageLocator, spanLocation } from "@/lib/viewer";
+import { pageLocator } from "@/lib/viewer";
 
 /**
  * Call `paint` for each of `pages` now and again whenever pdf.js renders one of them,
@@ -166,12 +166,8 @@ export default function PdfViewer({ file, passages, focus, onSelect }: ViewerPro
   const handlers = selectionHandlers((selection) => {
     onSelect(
       selection && {
-        text: selection.text.replace(/\s+/g, (space) => (space.includes("\n") ? "\n" : " ")),
-        location: spanLocation(
-          "page",
-          closestData(selection.range.startContainer, "page-number"),
-          closestData(selection.range.endContainer, "page-number"),
-        ),
+        text: selection.text,
+        location: rangeLocation(selection.range, "page", "page-number"),
       },
     );
   });

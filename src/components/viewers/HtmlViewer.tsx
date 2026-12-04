@@ -8,9 +8,9 @@ import { ViewerLoading } from "@/components/viewers/ViewerLoading";
 import { fileHtml, MAX_SHEET_COLUMNS, MAX_SHEET_ROWS } from "@/lib/extract";
 import { selectionHandlers, useTextHighlights } from "@/lib/selection";
 import type { Location } from "@/lib/schema";
-import { headingSpan } from "@/lib/viewer";
+import { headingHint } from "@/lib/viewer";
 
-/** Location of the nearest heading before `node`, such as the sheet of a workbook, undefined if there is none. */
+/** Location of the nearest non-empty heading before `node`, such as the sheet of a workbook, undefined if there is none. */
 function headingBefore(root: HTMLElement, node: Node): Location | undefined {
   let heading: Location | undefined;
 
@@ -24,7 +24,10 @@ function headingBefore(root: HTMLElement, node: Node): Location | undefined {
     }
 
     const text = element.textContent.trim();
-    heading = text ? { type: "heading", text } : undefined;
+
+    if (text) {
+      heading = { type: "heading", text };
+    }
   }
 
   return heading;
@@ -36,7 +39,7 @@ export default function HtmlViewer({ file, name, passages, focus, onSelect }: Vi
   const ref = useRef<HTMLDivElement>(null);
   const converted = useConverted(fileHtml, file.blob, name);
   const html = converted && DOMPurify.sanitize(converted.html);
-  useTextHighlights(ref, html, passages, focus, headingSpan);
+  useTextHighlights(ref, html, passages, focus, headingHint);
 
   const handlers = selectionHandlers((selection) => {
     onSelect(

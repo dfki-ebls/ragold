@@ -117,12 +117,13 @@ Passages are either selected in RAGold from the rendered original (PDF text laye
 Both sides are normalized before comparison (`normalizePassage` in [`src/lib/match.ts`](src/lib/match.ts)):
 
 1. Apply Unicode NFKC and convert to lower case.
-2. Join words hyphenated across line breaks, a hyphen followed by whitespace that contains a newline.
+2. Join words hyphenated across line breaks, a hyphen (also soft, non-breaking, small, or fullwidth) followed by whitespace that contains a newline.
 3. Replace every character that is not a letter, combining mark, or digit with a space.
 4. Collapse whitespace and trim.
 
 A passage matches a document if its normalized text is contained in the normalized document text.
 Otherwise, it matches the window of about the passage's length whose tokens cover at least 80% of the passage tokens in order.
+Passages of more than 2000 tokens match only by containment, and documents without any words are never reported as missing.
 Evaluators should apply the same rule, which mirrors the approximate provenance matching of [KILT](https://doi.org/10.18653/v1/2021.naacl-main.200) (Petroni et al. 2021).
 
 ## Transfer
