@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { rangeLocation, textSearch, walkText } from "@/lib/selection";
+import { headingHint } from "@/lib/viewer";
 
 function render(html: string): HTMLElement {
   const root = document.createElement("div");
@@ -20,6 +21,20 @@ it("maps matches across text nodes and block breaks to ranges", () => {
   expect(range?.endContainer).toBe(nodes[3]);
   expect(range?.endOffset).toBe(3);
   expect(textSearch(root)({ text: "lazy dog" })).toBeNull();
+});
+
+it("starts at an actual heading when its name also occurs in the body", () => {
+  const root = render(
+    "<p>See Methods. Identical quote.</p><section><h2><b>Methods</b></h2><p>Identical quote.</p></section>",
+  );
+  const search = textSearch(root, headingHint);
+  const text = "Identical quote";
+  const range = search({ text, location: { type: "heading", text: "Methods" } });
+
+  expect(range?.startContainer).toBe(root.querySelector("section > p")?.firstChild);
+  expect(search({ text, location: { type: "heading", text: "Unknown" } })?.startContainer).toBe(
+    root.firstElementChild?.firstChild,
+  );
 });
 
 it("locates the pages of a range from either end and excludes an untouched last page", () => {

@@ -1,4 +1,4 @@
-import type { Derived, ExtractedParser } from "@/lib/db";
+import type { Derived, ExtractedParser, Section } from "@/lib/db";
 import { hasWords, indexAt, type Match, type Span } from "@/lib/match";
 import type { Location } from "@/lib/schema";
 import { hintedLocator, type SearchedPassage, type SearchHint } from "@/lib/selection";
@@ -99,25 +99,24 @@ export function partSpan(
 }
 
 /** Hint for the pages or lines of a text whose parts begin at `starts`. */
-export function partHint(type: "page" | "line", starts: readonly number[]): SearchHint {
-  return (text) => (location) => partSpan(type, location, starts, text.length);
+function partHint(type: "page" | "line", starts: readonly number[]): SearchHint {
+  return ({ text }) =>
+    (location) =>
+      partSpan(type, location, starts, text.length);
 }
 
 /** Hint with the span from the heading of a heading location to the end of the text, where its passage is searched first. */
-export const headingHint: SearchHint = (text) => {
-  const starts = new Map<string, number>();
-
-  return (location) => {
+export const headingHint: SearchHint =
+  ({ text, headingStarts }) =>
+  (location) => {
     if (location?.type !== "heading") {
       return undefined;
     }
 
-    const start = starts.get(location.text) ?? text.indexOf(location.text);
-    starts.set(location.text, start);
+    const start = headingStarts?.get(location.text);
 
-    return start >= 0 ? [start, text.length] : undefined;
+    return start === undefined ? undefined : [start, text.length];
   };
-};
 
 type Locate = (passage: SearchedPassage) => Match | { page: number } | null;
 
@@ -133,7 +132,7 @@ export function pageLocator(
     text += `${page}\n`;
   }
 
-  const locate = hintedLocator(text, partHint("page", starts));
+  const locate = hintedLocator({ text }, partHint("page", starts));
 
   return (passage) => {
     const found = locate(passage);
@@ -147,33 +146,29 @@ export function lineLocator(text: string): {
   locate: (passage: SearchedPassage) => Match | null;
 } {
   const starts = lineStarts(text);
-  const locate = hintedLocator(text, partHint("line", starts));
+  const locate = hintedLocator({ text }, partHint("line", starts));
 
   return { starts, locate };
 }
 
-/** Texts of the parts of a content, none if its extraction failed. */
-function contentTexts(content: Derived | string): readonly string[] {
-  if (typeof content === "string") {
-    return [content];
-  }
-
-  switch (content.kind) {
-    case "pages":
-      return content.pages;
-    case "sections":
-      return content.sections.flatMap(({ heading, text }) =>
-        heading === undefined ? [text] : [heading, text],
-      );
-    case "failed":
-      return [];
-  }
-}
-
 /** Search for passages in the sections of a document, starting at the heading of their location. */
-function sectionLocator(texts: readonly string[]): Locate {
-  const text = texts.join("\n");
-  return hintedLocator(text, headingHint);
+function sectionLocator(sections: readonly Section[]): Locate | undefined {
+  const headingStarts = new Map<string, number>();
+  let text = "";
+
+  for (const { heading, text: body } of sections) {
+    if (heading !== undefined) {
+      if (!headingStarts.has(heading)) {
+        headingStarts.set(heading, text.length);
+      }
+
+      text += `${heading}\n`;
+    }
+
+    text += `${body}\n`;
+  }
+
+  return hasWords(text) ? hintedLocator({ text, headingStarts }, headingHint) : undefined;
 }
 
 /** Why a passage is not found in its file, `incomplete` if the file was only partially searched. */
@@ -186,8 +181,7 @@ export type Absence = "missing" | "incomplete";
 export function absenceMatcher(
   content: Derived | string,
 ): ((passage: SearchedPassage) => Absence | undefined) | undefined {
-  const texts = contentTexts(content);
-  const locate = texts.some(hasWords) ? contentLocator(content, texts) : undefined;
+  const locate = contentLocator(content);
   const absence: Absence =
     typeof content !== "string" && content.kind === "sections" && content.truncated
       ? "incomplete"
@@ -196,16 +190,16 @@ export function absenceMatcher(
   return locate && ((passage) => (locate(passage) ? undefined : absence));
 }
 
-function contentLocator(content: Derived | string, texts: readonly string[]): Locate | undefined {
+function contentLocator(content: Derived | string): Locate | undefined {
   if (typeof content === "string") {
-    return lineLocator(content).locate;
+    return hasWords(content) ? lineLocator(content).locate : undefined;
   }
 
   switch (content.kind) {
     case "pages":
-      return pageLocator(content.pages);
+      return content.pages.some(hasWords) ? pageLocator(content.pages) : undefined;
     case "sections":
-      return sectionLocator(texts);
+      return sectionLocator(content.sections);
     case "failed":
       return undefined;
   }

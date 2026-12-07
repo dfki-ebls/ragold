@@ -98,24 +98,17 @@ export function clearSelection(): void {
 }
 
 /** Elements that separate words in the text of a viewer, such as pdf.js line ends or table cells. */
-const BREAKS = new Set([
-  "BR",
-  "P",
-  "DIV",
-  "LI",
-  "TD",
-  "TH",
-  "TR",
-  "H1",
-  "H2",
-  "H3",
-  "H4",
-  "H5",
-  "H6",
-]);
+const BREAKS = new Set(["BR", "P", "DIV", "LI", "TD", "TH", "TR"]);
 
-/** Where the search for a passage starts in the text of a viewer, such as the span of its heading, prepared once per text. */
-export type SearchHint = (text: string) => (location: Location | undefined) => Span | undefined;
+interface SearchText {
+  text: string;
+  headingStarts?: ReadonlyMap<string, number>;
+}
+
+/** Where the search for a passage starts, prepared once per text. */
+export type SearchHint = (
+  source: SearchText,
+) => (location: Location | undefined) => Span | undefined;
 
 /** Passage as searched in a document. */
 export type SearchedPassage = Pick<Passage, "text" | "location">;
@@ -124,10 +117,11 @@ export type SearchedPassage = Pick<Passage, "text" | "location">;
 export type ViewerPassage = Pick<Passage, "text" | "location" | "grade">;
 
 /** Text of the nodes in `root`, where elements such as table cells separate words. */
-export function walkText(root: Node): { text: string; nodes: Text[]; starts: number[] } {
+export function walkText(root: Node) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
   const nodes: Text[] = [];
   const starts: number[] = [];
+  const headingStarts = new Map<string, number>();
   let text = "";
 
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -135,21 +129,29 @@ export function walkText(root: Node): { text: string; nodes: Text[]; starts: num
       nodes.push(node);
       starts.push(text.length);
       text += node.data;
+    } else if (node instanceof HTMLHeadingElement) {
+      text += "\n";
+      const heading = node.textContent.trim();
+
+      if (heading && !headingStarts.has(heading)) {
+        headingStarts.set(heading, text.length);
+      }
     } else if (BREAKS.has(node.nodeName)) {
       text += "\n";
     }
   }
 
-  return { text, nodes, starts };
+  return { text, nodes, starts, headingStarts };
 }
 
 /** Search for passages in `text`, starting at the span that `hint` gives for their location. */
 export function hintedLocator(
-  text: string,
+  source: SearchText,
   hint?: SearchHint,
 ): (passage: SearchedPassage) => Match | null {
-  const locate = passageLocator(text);
-  const spanOf = hint?.(text);
+  const locate = passageLocator(source.text);
+  const spanOf = hint?.(source);
+
   return (passage) => locate(passage.text, spanOf?.(passage.location));
 }
 
@@ -158,8 +160,9 @@ type TextSearch = (passage: SearchedPassage) => Range | null;
 
 /** Search for passages in the text of `root`, starting at the `hint`. */
 export function textSearch(root: Node, hint?: SearchHint): TextSearch {
-  const { text, nodes, starts } = walkText(root);
-  const locate = hintedLocator(text, hint);
+  const source = walkText(root);
+  const { nodes, starts } = source;
+  const locate = hintedLocator(source, hint);
 
   // An end offset belongs to the node it ends, not to the one starting there.
   const point = (offset: number, end: boolean) => {

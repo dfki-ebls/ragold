@@ -25,6 +25,23 @@ it("reports absent passages, unknown for files without words", () => {
   expect(absenceMatcher("")).toBeUndefined();
 });
 
+it("uses extracted section headings to guide fuzzy matches", () => {
+  const absent = absenceMatcher({
+    ...derived,
+    parser: "docx",
+    kind: "sections",
+    sections: [
+      { text: "See Methods. Epsilon delta gamma beta alpha." },
+      { heading: "Methods", text: "Alpha beta gamma delta replacement." },
+    ],
+    truncated: false,
+  });
+  const text = "Alpha beta gamma delta epsilon";
+
+  expect(absent?.({ text })).toBe("missing");
+  expect(absent?.({ text, location: { type: "heading", text: "Methods" } })).toBeUndefined();
+});
+
 it("chooses viewers by extension", () => {
   const names = ["a.PDF", "b.docx", "c.xlsx", "d.csv", "Dockerfile", "e.png", "f.dwg"];
 

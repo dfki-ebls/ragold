@@ -18,7 +18,7 @@ const LINES_STEP = 2000;
 /** Hint with the span of the lines of a location in the rendered text, which starts at line `first + 1` and where each line element starts with a break. */
 const lineHint =
   (first: number): SearchHint =>
-  (text) => {
+  ({ text }) => {
     const starts = lineStarts(text).slice(1);
 
     return (location) =>
