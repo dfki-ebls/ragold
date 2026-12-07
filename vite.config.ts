@@ -4,11 +4,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 import { licenses } from "./vite.licenses.ts";
 
 export default defineConfig({
-  resolve: {
-    alias: {
-      "@": new URL("./src", import.meta.url).pathname,
-    },
-  },
+  resolve: { tsconfigPaths: true },
   plugins: [
     tailwindcss(),
     react({ compiler: { logDiagnostics: true } }),
