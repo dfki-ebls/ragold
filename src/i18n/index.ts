@@ -13,9 +13,7 @@ export const resources = {
 export type SupportedLanguage = keyof typeof resources;
 
 const defaultLanguage: SupportedLanguage = "en";
-
-/** Language of the interface, which is kept apart from the content language of the dataset. */
-const LANGUAGE_KEY = "ragold-language";
+const LANGUAGE_STORAGE_KEY = "ragold-language";
 
 function isSupported(language: string | null | undefined): language is SupportedLanguage {
   return language != null && Object.hasOwn(resources, language);
@@ -23,7 +21,7 @@ function isSupported(language: string | null | undefined): language is Supported
 
 /** The stored choice, else the first supported language that the browser prefers. */
 function detectLanguage(): SupportedLanguage {
-  const stored = localStorage.getItem(LANGUAGE_KEY);
+  const stored = localStorage.getItem(LANGUAGE_STORAGE_KEY);
 
   if (isSupported(stored)) {
     return stored;
@@ -51,7 +49,7 @@ i18n.services.formatter?.addCached("timestamp", (language) => {
 
 i18n.on("languageChanged", (language) => {
   document.documentElement.lang = language;
-  localStorage.setItem(LANGUAGE_KEY, language);
+  localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
 });
 
 document.documentElement.lang = i18n.language;
