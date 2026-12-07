@@ -1,7 +1,13 @@
 // Imported first, since the viewer reads the library from the global scope that this module sets.
 import { openPdf } from "@/lib/pdfjs";
 import "pdfjs-dist/web/pdf_viewer.css";
-import { EventBus, LinkTarget, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
+import {
+  EventBus,
+  LinkTarget,
+  PDFLinkService,
+  type PDFPageView,
+  PDFViewer,
+} from "pdfjs-dist/web/pdf_viewer.mjs";
 import { useEffect, useRef, useState } from "react";
 import type { ViewerProps } from "@/components/viewers/types";
 import { ViewerLoading } from "@/components/viewers/ViewerLoading";
@@ -25,11 +31,19 @@ function onTextLayers(
   viewer: PDFViewer,
   signal: AbortSignal,
   pages: ReadonlySet<number>,
-  paint: (page: number, layer: Element) => void,
+  paint: (page: number, layer: HTMLDivElement) => void,
 ): void {
   const repaint = (page: number) => {
-    const layer = viewer.container.querySelector(`[data-page-number="${page}"] .textLayer`);
-    if (layer && pages.has(page)) paint(page, layer);
+    if (!pages.has(page)) {
+      return;
+    }
+
+    const view: PDFPageView | undefined = viewer.getPageView(page - 1);
+    const layer = view?.textLayer?.div;
+
+    if (layer && viewer.container.contains(layer)) {
+      paint(page, layer);
+    }
   };
 
   viewer.eventBus.on(
