@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@base-ui/react": "^1",
-    "@fontsource-variable/inter": "^5",
+    "@fontsource-variable/inter": "^6.0.0",
     "@tanstack/react-virtual": "^3.14.28",
     "@zip.js/zip.js": "^2.25.0",
     "class-variance-authority": "^0.7",
